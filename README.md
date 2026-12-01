@@ -7,7 +7,7 @@
 
 Camelot has no king, and the devices are fading from its shields. You play a keeper, sent in to preserve what is left. The cards you play move your Passion toward one of the keeper's two selves, and the self you lean into decides which cards hit harder and which you are offered next.
 
-Mythworn is made by me, Maliik Bryan, at [Oddseed Games](https://oddseedgames.com), a one-person studio, in Godot 4.4 and GDScript. The design and the writing are mine, and so is the code, which I build with AI coding tools and check with the tools described under [Engineering](#engineering). There is no download yet. For now it can only be run from its code, in the Godot editor, as [Run it](#run-it) describes.
+Mythworn is made by me, Maliik Bryan, at [Oddseed Games](https://oddseedgames.com), a one-person studio, in Godot 4.4 and GDScript. The design is mine, and so is the code, which I build with AI coding tools and check with the tools described under [Engineering](#engineering). Some of the game's text began as AI drafts that I rewrote or approved line by line, and the art and the sound effects are made by people. There is no download yet. For now it can only be run from its code, in the Godot editor, as [Run it](#run-it) describes.
 
 Follow the game at [mythworn.com](https://mythworn.com) or on [Discord](https://discord.gg/cyk9Q74pYn). How it is built: [the architecture notes](docs/ARCHITECTURE.md).
 
@@ -18,7 +18,7 @@ A run in the current build is one act of Camelot.
 - **The pledge.** You are sent off, and at the gate you pledge yourself to the court or to the common folk. The pledge is applied before the map is drawn. It adds elites or weakens them, moves prices and rewards, and opens some options in later events while closing others.
 - **The map.** You climb a branching map of fights, events, shops and rests, with the Sword in the Stone at its centre and Sir Caedmon, who was Camelot's champion, at the top.
 - **Combat.** It is turn-based card play: three energy, a hand of five, and enemies that show what they intend to do.
-- **The story.** Between fights it is written by hand: events that remember what you chose earlier, a questline that crosses the map, and relics that have lost their names until a place that keeps records reads them back.
+- **The story.** Between fights it is written for the realm, not procedurally generated: events that remember what you chose earlier, a questline that crosses the map, and relics that have lost their names until a place that keeps records reads them back.
 
 ![Excalibur drawn from the stone, its guardian lying beaten at the foot](screenshots/excalibur.png)\
 *The Sword in the Stone waits at the centre of every Camelot map. Draw it or leave it: the run remembers either.*
