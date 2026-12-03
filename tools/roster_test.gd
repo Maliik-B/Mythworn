@@ -6273,6 +6273,7 @@ func _test_run_save() -> void:
 	await _test_run_save_each_room()
 	_test_run_save_refusals()
 	await _test_run_save_ends()
+	await _test_title_continue()
 	RunSave.erase()
 	RunSave.path = RunSave.DEFAULT_PATH
 
@@ -6567,3 +6568,77 @@ func _test_run_save_ends() -> void:
 	RunManager.save_run()
 	RunManager.leave_run()
 	_check("leaving a run for the title keeps its save", RunSave.exists())
+
+
+func _open_title() -> Node:
+	var scene: Node = load("res://scenes/title/title_screen.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	return scene
+
+
+## The title with a run saved, with one it cannot use, and with none.
+func _test_title_continue() -> void:
+	_run_with_everything()
+	RunManager.save_run()
+	var map: MapData = RunManager.current_map
+	var expected := "You are on floor %d of Act 1 in %s, with %d of %d HP and %d gold." % [
+		map.get_node(map.current_node_id).floor_num + 1, RealmRegistry.get_realm(&"camelot").display_name,
+		RunManager.current_hp, RunManager.max_hp, RunManager.gold]
+	var gold := RunManager.gold
+	RunManager.leave_run()
+	var title := _open_title()
+	var btn: Button = title._continue_btn
+	_check("with a run saved, the title offers Continue above Begin",
+		btn != null and btn.text == "Continue" and btn.get_parent().get_children().find(btn) >= 0
+		and _button_above(btn, "Begin"))
+	_check("under Continue, the title says where the run stands (%s)" % (title._stand_label.text if title._stand_label else ""),
+		title._stand_label != null and title._stand_label.text == expected)
+	title._on_start()
+	_check("Begin over a saved run asks first", title._confirm.visible and RunSave.exists())
+	title._on_confirm_back()
+	_check("Back keeps the saved run", not title._confirm.visible and RunSave.exists())
+	title._on_continue()
+	_hold_scene_change()
+	_check("Continue puts the saved run back", RunManager.run_active and RunManager.gold == gold)
+	title._on_start()
+	title._on_confirm_begin()
+	_hold_scene_change()
+	_check("Begin, confirmed, deletes the saved run", not RunSave.exists())
+	title.queue_free()
+	await get_tree().process_frame
+
+	for case in [["{{{ not a save", title_script().REFUSED_CORRUPT, "a save it cannot read"],
+			["[save]
+version=99
+run={}
+", title_script().REFUSED_VERSION, "a save from another version"]]:
+		_write_test_file(case[0])
+		title = _open_title()
+		_check("with %s, the title says so in Continue's place" % case[2],
+			title._continue_btn == null and title._notice_label != null and title._notice_label.text == case[1])
+		title._on_start()
+		_hold_scene_change()
+		_check("with %s, Begin replaces it without asking" % case[2], not title._confirm.visible and not RunSave.exists())
+		title.queue_free()
+		await get_tree().process_frame
+	title = _open_title()
+	_check("with no save, the title has no Continue and no notice",
+		title._continue_btn == null and title._notice_label == null)
+	title.queue_free()
+	await get_tree().process_frame
+	var t = title_script()
+	_check("a browser that keeps nothing gets the title's line, and only that browser",
+		t.storage_line(true, false) == t.BROWSER_KEEPS_NOTHING and t.storage_line(true, true) == ""
+		and t.storage_line(false, false) == "")
+
+
+func title_script() -> GDScript:
+	return load("res://scenes/title/title_screen.gd")
+
+
+func _button_above(btn: Button, other_text: String) -> bool:
+	var siblings := btn.get_parent().get_children()
+	for i in siblings.size():
+		if siblings[i] is Button and siblings[i].text == other_text:
+			return siblings.find(btn) < i
+	return false

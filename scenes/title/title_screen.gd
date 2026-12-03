@@ -1,14 +1,59 @@
 extends Control
-## Title screen: first thing the player sees.
+## Title screen: first thing the player sees. With a run saved it offers Continue, says where that run
+## stands, and asks before Begin starts a new run over it. A save it cannot use is named in Continue's
+## place, and in a browser that will not keep saved data the title says so.
+
+const STAND_LINE := "You are on floor %d of Act %d in %s, with %d of %d HP and %d gold."
+const STAND_LINE_AT_START := "You are at the start of Act %d in %s, with %d of %d HP and %d gold."
+const REFUSED_CORRUPT := "Your saved run could not be read, so it cannot be continued."
+const REFUSED_VERSION := "Your saved run is from another version of the game, so it cannot be continued."
+const CONFIRM_NEW_RUN := "Begin a new run? The run you saved will be deleted."
+const BROWSER_KEEPS_NOTHING := "This browser is not keeping saved data here, so a run will not keep once you close the page."
 
 var _particles: Array[ColorRect] = []
 var _time := 0.0
+## What RunSave.read found when the title opened.
+var _saved: Dictionary = {}
+var _continue_btn: Button = null
+var _stand_label: Label = null
+var _notice_label: Label = null
+var _storage_label: Label = null
+var _confirm: Control = null
 
 
 func _ready() -> void:
 	NodeFace.prime_for_map()
+	_saved = RunSave.read()
 	_build_ui()
 	AudioManager.play_music("map")
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _confirm and _confirm.visible and event.is_action_pressed("ui_cancel"):
+		_on_confirm_back()
+		get_viewport().set_input_as_handled()
+
+
+## Where a saved run stands, in one sentence for under Continue.
+static func stand_line(where: Dictionary) -> String:
+	if where["floor"] <= 0:
+		return STAND_LINE_AT_START % [where["act"], where["realm"], where["hp"], where["max_hp"], where["gold"]]
+	return STAND_LINE % [where["floor"], where["act"], where["realm"], where["hp"], where["max_hp"], where["gold"]]
+
+
+## The line said in Continue's place for a save that cannot be used, or "" for one that can (or none).
+static func refusal_line(status: RunSave.Status) -> String:
+	match status:
+		RunSave.Status.CORRUPT:
+			return REFUSED_CORRUPT
+		RunSave.Status.OTHER_VERSION:
+			return REFUSED_VERSION
+	return ""
+
+
+## The browser's line: said only on the web, when user:// lives in memory and goes with the page.
+static func storage_line(on_web: bool, persistent: bool) -> String:
+	return BROWSER_KEEPS_NOTHING if on_web and not persistent else ""
 
 
 func _process(delta: float) -> void:
@@ -77,75 +122,38 @@ func _build_ui() -> void:
 	spacer2.custom_minimum_size.y = 40
 	center.add_child(spacer2)
 
-	# Start button
-	var start_btn = Button.new()
-	start_btn.text = "Begin"
-	start_btn.custom_minimum_size = Vector2(320, 70)
-	start_btn.add_theme_font_size_override("font_size", 24)
-	start_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	start_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	start_btn.modulate.a = 0.0
+	# A saved run: Continue first, with where the run stands under it. A save that cannot be used is
+	# named in Continue's place.
+	var fades: Array[Control] = []
+	if _saved["status"] == RunSave.Status.OK:
+		_continue_btn = _make_button("Continue", Vector2(320, 70), 24, 12, Vector2(20, 12))
+		_continue_btn.pressed.connect(_on_continue)
+		center.add_child(_continue_btn)
+		_stand_label = _make_note(stand_line(RunSave.describe(_saved["run"])), Color(0.62, 0.58, 0.5))
+		center.add_child(_stand_label)
+		fades.append_array([_continue_btn, _stand_label])
+	elif refusal_line(_saved["status"]) != "":
+		_notice_label = _make_note(refusal_line(_saved["status"]), Color(0.85, 0.55, 0.45))
+		center.add_child(_notice_label)
+		fades.append(_notice_label)
 
-	var btn_style = StyleBoxFlat.new()
-	btn_style.set_corner_radius_all(12)
-	btn_style.set_border_width_all(2)
-	btn_style.bg_color = Color(0.18, 0.13, 0.26)
-	btn_style.border_color = Color(0.8, 0.6, 0.25)
-	btn_style.content_margin_left = 20
-	btn_style.content_margin_right = 20
-	btn_style.content_margin_top = 12
-	btn_style.content_margin_bottom = 12
-	start_btn.add_theme_stylebox_override("normal", btn_style)
-
-	var hover_style = btn_style.duplicate()
-	hover_style.bg_color = Color(0.26, 0.2, 0.36)
-	hover_style.border_color = Color(1.0, 0.78, 0.3)
-	start_btn.add_theme_stylebox_override("hover", hover_style)
-
-	var pressed_style = btn_style.duplicate()
-	pressed_style.bg_color = Color(0.12, 0.09, 0.18)
-	start_btn.add_theme_stylebox_override("pressed", pressed_style)
-	start_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	start_btn.add_theme_color_override("font_color", Color(0.9, 0.8, 0.5))
-	start_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.9, 0.6))
-
+	var start_btn := _make_button("Begin", Vector2(320, 70), 24, 12, Vector2(20, 12))
 	start_btn.pressed.connect(_on_start)
 	center.add_child(start_btn)
+	fades.append(start_btn)
 
-	# Settings button
-	var settings_btn = Button.new()
-	settings_btn.text = "Settings"
-	settings_btn.custom_minimum_size = Vector2(220, 50)
-	settings_btn.add_theme_font_size_override("font_size", 18)
-	settings_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	settings_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	settings_btn.modulate.a = 0.0
-
-	var settings_style = StyleBoxFlat.new()
-	settings_style.set_corner_radius_all(10)
-	settings_style.set_border_width_all(2)
-	settings_style.bg_color = Color(0.18, 0.13, 0.26)
-	settings_style.border_color = Color(0.8, 0.6, 0.25)
-	settings_style.content_margin_left = 16
-	settings_style.content_margin_right = 16
-	settings_style.content_margin_top = 8
-	settings_style.content_margin_bottom = 8
-	settings_btn.add_theme_stylebox_override("normal", settings_style)
-
-	var settings_hover = settings_style.duplicate()
-	settings_hover.bg_color = Color(0.26, 0.2, 0.36)
-	settings_hover.border_color = Color(1.0, 0.78, 0.3)
-	settings_btn.add_theme_stylebox_override("hover", settings_hover)
-
-	var settings_pressed = settings_style.duplicate()
-	settings_pressed.bg_color = Color(0.12, 0.09, 0.18)
-	settings_btn.add_theme_stylebox_override("pressed", settings_pressed)
-	settings_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	settings_btn.add_theme_color_override("font_color", Color(0.9, 0.8, 0.5))
-	settings_btn.add_theme_color_override("font_hover_color", Color(1.0, 0.9, 0.6))
-
+	var settings_btn := _make_button("Settings", Vector2(220, 50), 18, 10, Vector2(16, 8))
 	settings_btn.pressed.connect(_on_settings)
 	center.add_child(settings_btn)
+	fades.append(settings_btn)
+
+	var storage := storage_line(OS.has_feature("web"), OS.is_userfs_persistent())
+	if storage != "":
+		_storage_label = _make_note(storage, Color(0.6, 0.55, 0.5))
+		center.add_child(_storage_label)
+		fades.append(_storage_label)
+
+	_build_confirm()
 
 	# Version / credit
 	var version_lbl = Label.new()
@@ -163,8 +171,106 @@ func _build_ui() -> void:
 	tween.tween_property(title, "modulate:a", 1.0, 0.8).set_delay(0.1)
 	tween.tween_property(subtitle, "modulate:a", 1.0, 0.7).set_delay(0.25)
 	tween.tween_property(tagline, "modulate:a", 1.0, 0.7).set_delay(0.4)
-	tween.tween_property(start_btn, "modulate:a", 1.0, 0.5).set_delay(0.6)
-	tween.tween_property(settings_btn, "modulate:a", 1.0, 0.5).set_delay(0.7)
+	for i in fades.size():
+		tween.tween_property(fades[i], "modulate:a", 1.0, 0.5).set_delay(0.6 + 0.1 * i)
+
+
+## A title button: the gold-edged plum box every button here wears, faded out until the entrance.
+func _make_button(text: String, min_size: Vector2, font_size: int, radius: int, margin: Vector2) -> Button:
+	var btn := Button.new()
+	btn.text = text
+	btn.custom_minimum_size = min_size
+	btn.add_theme_font_size_override("font_size", font_size)
+	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn.modulate.a = 0.0
+
+	var style := StyleBoxFlat.new()
+	style.set_corner_radius_all(radius)
+	style.set_border_width_all(2)
+	style.bg_color = Color(0.18, 0.13, 0.26)
+	style.border_color = Color(0.8, 0.6, 0.25)
+	style.content_margin_left = margin.x
+	style.content_margin_right = margin.x
+	style.content_margin_top = margin.y
+	style.content_margin_bottom = margin.y
+	btn.add_theme_stylebox_override("normal", style)
+
+	var hover: StyleBoxFlat = style.duplicate()
+	hover.bg_color = Color(0.26, 0.2, 0.36)
+	hover.border_color = Color(1.0, 0.78, 0.3)
+	btn.add_theme_stylebox_override("hover", hover)
+
+	var pressed: StyleBoxFlat = style.duplicate()
+	pressed.bg_color = Color(0.12, 0.09, 0.18)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+	btn.add_theme_color_override("font_color", Color(0.9, 0.8, 0.5))
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 0.9, 0.6))
+	return btn
+
+
+func _make_note(text: String, colour: Color) -> Label:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbl.custom_minimum_size.x = 760
+	lbl.add_theme_font_size_override("font_size", 16)
+	lbl.add_theme_color_override("font_color", colour)
+	lbl.modulate.a = 0.0
+	return lbl
+
+
+## The question Begin asks over a saved run: a dimmed screen with the line and two buttons.
+func _build_confirm() -> void:
+	_confirm = Control.new()
+	_confirm.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_confirm.visible = false
+	add_child(_confirm)
+
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_confirm.add_child(dim)
+
+	var wrap := CenterContainer.new()
+	wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_confirm.add_child(wrap)
+
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.1, 0.08, 0.16)
+	style.border_color = Color(0.8, 0.6, 0.25)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	style.set_content_margin_all(28)
+	panel.add_theme_stylebox_override("panel", style)
+	wrap.add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 22)
+	panel.add_child(box)
+
+	var line := Label.new()
+	line.text = CONFIRM_NEW_RUN
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	line.add_theme_font_size_override("font_size", 20)
+	line.add_theme_color_override("font_color", Color(0.9, 0.82, 0.62))
+	box.add_child(line)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 20)
+	box.add_child(row)
+	var begin := _make_button("Begin", Vector2(180, 54), 20, 10, Vector2(16, 8))
+	begin.modulate.a = 1.0
+	begin.pressed.connect(_on_confirm_begin)
+	row.add_child(begin)
+	var back := _make_button("Back", Vector2(180, 54), 20, 10, Vector2(16, 8))
+	back.modulate.a = 1.0
+	back.pressed.connect(_on_confirm_back)
+	row.add_child(back)
 
 
 func _add_vignette() -> void:
@@ -218,9 +324,39 @@ func _update_particles(delta: float) -> void:
 			p.position.x = randf_range(0, 1920)
 
 
+## Begin over a saved run asks first. A save that cannot be used is replaced without asking: the
+## title has already said it cannot be continued.
 func _on_start() -> void:
 	AudioManager.play_sfx("button_click")
+	if _saved["status"] == RunSave.Status.OK:
+		_confirm.visible = true
+		return
+	_begin_new_run()
+
+
+func _on_confirm_begin() -> void:
+	AudioManager.play_sfx("button_click")
+	_begin_new_run()
+
+
+func _on_confirm_back() -> void:
+	AudioManager.play_sfx("button_click")
+	_confirm.visible = false
+
+
+func _begin_new_run() -> void:
+	RunSave.erase()
+	_saved = {"status": RunSave.Status.NONE, "reason": "", "run": {}}
 	SceneTransition.change_scene("res://scenes/character_select/character_select_scene.tscn")
+
+
+## Puts the saved run back and opens the map; a save taken on the step onto a node opens that room.
+func _on_continue() -> void:
+	AudioManager.play_sfx("button_click")
+	if _saved["status"] != RunSave.Status.OK:
+		return
+	RunManager.restore_state(_saved["run"])
+	SceneTransition.change_scene("res://scenes/map/map_scene.tscn")
 
 
 func _on_settings() -> void:

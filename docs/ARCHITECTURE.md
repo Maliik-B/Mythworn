@@ -127,7 +127,11 @@ Two rules read the tier, and each is one function. The damage rule is the static
 
 Godot's `Array.shuffle()` draws from the engine's global generator, which sits outside these streams. The game has one Fisher-Yates of its own, which is handed the stream to draw from, and every shuffle that decides gameplay goes through it.
 
-This is what lets `tools/realm_route_proof` compare two commits on the same seeds. Each stream can also report and restore its state, though a run is not saved between sessions in this build.
+This is what lets `tools/realm_route_proof` compare two commits on the same seeds. Each stream can also report and restore its state, which is what a saved run keeps.
+
+## The run save
+
+`RunSave` (`scripts/core/run_save.gd`, a static class rather than an autoload) keeps one run in `user://run.cfg`, beside the profile. It writes when the player arrives on the map and again on the step onto a node, before the room rolls anything, so a run continued from the title opens on the map, or opens that room again from its start with the same rolls. The file is a `ConfigFile` of plain values. Cards, relics, titles and the rest are saved by name and rebuilt from the registries, the map is saved node by node because a run writes to it, and the five streams' states are saved with the enemy pool's encounter memory, so a continued run rolls what the same run unbroken would have rolled. A version and a check of every field and every name come before anything is applied, and a file that fails either is refused with a line on the title. The end of a run (a loss, the demo's end, an abandon) erases the save.
 
 ## The map
 
