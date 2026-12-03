@@ -1611,6 +1611,8 @@ func _show_next_beat(next_id: StringName) -> void:
 
 
 func _show_game_over() -> void:
+	# The run is over the moment the keeper falls, so its save goes now, not on the button.
+	RunManager.close_run()
 	follow_up_container.visible = false
 	info_label.text = "HP: 0 / %d" % RunManager.max_hp
 	info_label.add_theme_color_override("font_color", Color(0.9, 0.2, 0.2))

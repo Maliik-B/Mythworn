@@ -285,6 +285,19 @@ static func reset_encounter_state() -> void:
 	_last_keys.clear()
 
 
+## The encounter memory as plain values, for the run save: each route's last composition and the
+## elites still in its bag. Without it a continued run would meet a different elite, or a fight
+## the anti-repeat had set aside.
+static func get_encounter_state() -> Dictionary:
+	return {"last_keys": _last_keys.duplicate(true), "elite_bags": _elite_bags.duplicate(true)}
+
+
+## Puts back what get_encounter_state gave.
+static func set_encounter_state(state: Dictionary) -> void:
+	_last_keys = state["last_keys"].duplicate(true)
+	_elite_bags = state["elite_bags"].duplicate(true)
+
+
 ## The raider questline payoff fight: The Boar (a bandit war-chief the countryside calls a
 ## beast) and his Weald Raiders. Deliberately scaled by ACT ONLY, with no realm difficulty_mult,
 ## so the quest reward fight plays the same under either pledge (it is pledge-agnostic by

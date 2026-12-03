@@ -227,5 +227,5 @@ func _update_particles(delta: float) -> void:
 
 func _on_try_again() -> void:
 	AudioManager.play_sfx("button_click")
-	RunManager.run_active = false
+	RunManager.close_run()
 	SceneTransition.change_scene("res://scenes/title/title_screen.tscn")

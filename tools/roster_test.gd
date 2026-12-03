@@ -105,6 +105,7 @@ func _ready() -> void:
 	await _test_event_page()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
+	await _test_run_save()
 	_test_scene_scripts_compile()
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
 	get_tree().quit(_fails)
@@ -6250,3 +6251,319 @@ func _test_mystery_steps_once() -> void:
 	RunManager.pending_special_event = &""
 	scene.queue_free()
 	await get_tree().process_frame
+
+
+# ============================================================
+# The run save
+# ============================================================
+
+const RUN_SAVE_TEST_PATH := "user://run_test.cfg"
+
+
+## The run save, on a file of its own: a run saved and read back holds every field it had; a run
+## continued from its save rolls what the same run unbroken rolls; a save taken on the step onto each
+## kind of room opens that room again with the same rolls; a file that is corrupt or from another
+## version is refused, with a reason and nothing changed; and every way a run ends erases the save.
+func _test_run_save() -> void:
+	print("-- Run save --")
+	RunSave.path = RUN_SAVE_TEST_PATH
+	RunSave.erase()
+	_test_run_save_round_trip()
+	_test_run_save_continues_the_same_run()
+	await _test_run_save_each_room()
+	_test_run_save_refusals()
+	await _test_run_save_ends()
+	RunSave.erase()
+	RunSave.path = RunSave.DEFAULT_PATH
+
+
+## A run with something in every field a save carries.
+func _run_with_everything() -> void:
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4242)
+	var config := RealmConfig.new()
+	config.elite_frequency_mult = 1.4
+	config.enemy_difficulty_mult = 1.15
+	config.shop_price_mult = 0.9
+	RunManager.realm_config = config
+	RunManager.current_map = MapGenerator.generate(RngManager.map_rng, &"camelot", 1, 1.4, false)
+	var map: MapData = RunManager.current_map
+	map.move_to(map.starting_node_ids[0])
+	var ahead: MapNode = map.get_node(map.get_node(map.current_node_id).next_nodes[0])
+	ahead.node_type = MapNode.NodeType.REST  # a Mystery's roll, written on the map
+	ahead.quest_payoff_id = &"campfire"  # the Campfire cache seats its payoff at runtime
+	RunManager.arm_quest(&"raiders")
+	RunManager.mark_quest_revealed(&"raiders")
+	var woken: RelicData = RelicPool._build_woken_pool()[0]
+	RunManager.add_relic(RelicPool.get_relic_by_name(String(woken.woken_from)))
+	RunManager.add_relic(RelicPool.get_relic_by_name(String(RelicPool._build_woken_pool()[1].woken_from)))
+	RunManager.wake_relic_by_name(String(RelicPool._build_woken_pool()[1].woken_from))
+	RunManager.current_deck[0].upgrade_card()
+	RunManager.add_card_to_deck(CardPool.get_memory_card(&"house_that_was"))
+	RunManager.add_card_to_deck(CardPool.get_curse_card(&"clinging_grief"))
+	RunManager.add_consumable(ConsumablePool.get_consumable(&"traveller_salve"))
+	RunManager.add_consumable(ConsumablePool.get_consumable(&"blade_oil"))
+	RunManager.set_pet(&"hound")
+	for t in TitlePool.get_all_titles():
+		if t.has_active_effect():
+			RunManager.award_title(t.title_id)
+			RunManager.equip_title(0, t.title_id)
+			RunManager.spend_title_charge(t.title_id)
+			break
+	RunManager.award_title(&"peoples_champion")
+	RunManager.change_realm_standing(&"camelot", 37)
+	RunManager.pending_combat_boon = &"wandering_vigor"
+	RunManager.next_ordinary_event_script()
+	RunManager.change_passion(17)
+	RunManager.add_gold(73)
+	RunManager.current_hp -= 9
+	RunManager.toggle_excalibur_mode()
+	RunManager.remember_in_realm(&"oath_ring_word")
+	RunManager.run_stats["floors_cleared"] = 4
+	EnemyPool.get_combat_encounter(3, config.enemy_difficulty_mult)  # the anti-repeat remembers it
+	EnemyPool.get_elite_encounter(config.enemy_difficulty_mult)  # the elite bag is part spent
+
+
+## Two saved runs as plain values are the same, floats within a hair (text round trips them).
+func _same_value(a, b) -> bool:
+	if typeof(a) == TYPE_FLOAT or typeof(b) == TYPE_FLOAT:
+		return (typeof(a) == TYPE_FLOAT or typeof(a) == TYPE_INT) \
+			and (typeof(b) == TYPE_FLOAT or typeof(b) == TYPE_INT) and is_equal_approx(float(a), float(b))
+	if typeof(a) == TYPE_DICTIONARY and typeof(b) == TYPE_DICTIONARY:
+		if a.size() != b.size():
+			return false
+		for k in a:
+			if not b.has(k) or not _same_value(a[k], b[k]):
+				return false
+		return true
+	if typeof(a) == TYPE_ARRAY and typeof(b) == TYPE_ARRAY:
+		if a.size() != b.size():
+			return false
+		for i in a.size():
+			if not _same_value(a[i], b[i]):
+				return false
+		return true
+	if (typeof(a) == TYPE_STRING or typeof(a) == TYPE_STRING_NAME) \
+			and (typeof(b) == TYPE_STRING or typeof(b) == TYPE_STRING_NAME):
+		return String(a) == String(b)
+	return typeof(a) == typeof(b) and a == b
+
+
+## A card's printed numbers, so a rebuilt card can be held against the one that was saved.
+func _card_print(card: CardData) -> String:
+	var parts: PackedStringArray = [card.card_name, str(card.energy_cost), str(card.upgraded)]
+	for e in card.get_active_effects():
+		parts.append("%s:%s" % [e.get_script().resource_path.get_file(), str(e.get("value"))])
+	return "|".join(parts)
+
+
+func _test_run_save_round_trip() -> void:
+	_run_with_everything()
+	var before := RunManager.save_state()
+	var deck_before: PackedStringArray = []
+	for c in RunManager.current_deck:
+		deck_before.append(_card_print(c))
+	var relics_before := RunManager.get_owned_relic_names()
+	var tiers_before: Array = []
+	for id in RunManager.earned_title_ids:
+		tiers_before.append(RunManager.get_title_tier(id))
+	_check("a run saves to its file", RunManager.save_run() and RunSave.exists())
+	var read := RunSave.read()
+	_check("a saved run reads back as one that can be continued", read["status"] == RunSave.Status.OK)
+	# A different run in between, so nothing carries over by accident.
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 7)
+	RunManager.restore_state(read["run"])
+	var after := RunManager.save_state()
+	for key in before:
+		if key == "elapsed":
+			_check("a saved run comes back with its time played",
+				absi(int(after[key]) - int(before[key])) <= 1)
+			continue
+		_check("a saved run comes back with the same %s" % key, _same_value(before[key], after[key]))
+	var deck_after: PackedStringArray = []
+	for c in RunManager.current_deck:
+		deck_after.append(_card_print(c))
+	_check("each card comes back with its numbers, an upgraded one with its upgrade",
+		deck_after == deck_before and RunManager.current_deck[0].upgraded)
+	var dormant := 0
+	var awake := 0
+	for r in RunManager.relics:
+		dormant += 1 if r.is_dormant() else 0
+		awake += 1 if r.is_woken() else 0
+	_check("a dormant relic comes back dormant and a woken one woken",
+		RunManager.get_owned_relic_names() == relics_before and dormant >= 1 and awake == 1)
+	var tiers_after: Array = []
+	for id in RunManager.earned_title_ids:
+		tiers_after.append(RunManager.get_title_tier(id))
+	_check("the titles come back on the same tiers", tiers_after == tiers_before and not tiers_before.is_empty())
+	_check("the typed lists stay typed", RunManager.active_title_slots.is_typed()
+		and RunManager.visited_realm_ids.is_typed() and RunManager.current_deck.is_typed())
+	_check("a continued run has a save and no room open", RunManager.has_save and not RunManager.room_open)
+
+
+## What the next stretch of a run rolls on every stream: two fights (the anti-repeat), two elites
+## (the bag), the boss, a card and a relic reward, an event, a shop's stock, a fight's opening hand,
+## a Mystery's roll and the next act's map.
+func _roll_the_road() -> PackedStringArray:
+	var out: PackedStringArray = []
+	var mult: float = RunManager.realm_config.enemy_difficulty_mult
+	for f in [4, 5]:
+		for e in EnemyPool.get_combat_encounter(f, mult):
+			out.append(e.enemy_name)
+	for i in 2:
+		for e in EnemyPool.get_elite_encounter(mult):
+			out.append(e.enemy_name)
+	for e in EnemyPool.get_boss(mult):
+		out.append(e.enemy_name)
+	for c in CardPool.get_reward_choices(RngManager.loot_rng, 3):
+		out.append(c.card_name)
+	for r in RelicPool.get_reward_choices(RngManager.loot_rng, 3, RunManager.get_owned_relic_names()):
+		out.append(r.relic_name)
+	var ev := EventPool.get_random_event(RngManager.event_rng)
+	out.append(ev.event_name if ev else "")
+	for c in ConsumablePool.get_shop_stock(RngManager.loot_rng, RunManager.current_realm_id):
+		out.append(String(c.id))
+	var piles := PileManager.new()
+	piles.setup(RunManager.current_deck)
+	for i in 5:
+		out.append(piles.draw_pile[i].card_name)
+	out.append(str(RngManager.event_rng.randf()))
+	var next_map := MapGenerator.generate(RngManager.map_rng, &"camelot", 2, 1.0, false)
+	var kinds := ""
+	for id in next_map.nodes:
+		kinds += str(next_map.nodes[id].node_type)
+	out.append(kinds)
+	return out
+
+
+func _test_run_save_continues_the_same_run() -> void:
+	_run_with_everything()
+	RunManager.save_run()
+	var unbroken := _roll_the_road()
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 7)
+	RunManager.restore_state(RunSave.read()["run"])
+	var continued := _roll_the_road()
+	_check("a run continued from its save rolls what the same run unbroken rolls (%d rolls)" % unbroken.size(),
+		continued == unbroken and unbroken.size() > 20)
+	# The encounter memory is part of that: put back without it, the elites need not match.
+	RunManager.restore_state(RunSave.read()["run"])
+	var bag_before: Dictionary = EnemyPool.get_encounter_state()
+	_check("the elite bag and the anti-repeat come back as they were saved",
+		not bag_before["elite_bags"].is_empty() and not bag_before["last_keys"].is_empty()
+		and _same_value(bag_before, RunSave.read()["run"]["encounters"]))
+
+
+## What a room has rolled by the time it hands over to its scene, and what each stream rolls next.
+func _room_print() -> String:
+	var parts: PackedStringArray = []
+	for e in RunManager.pending_enemies:
+		parts.append(e.enemy_name)
+	parts.append(String(RunManager.pending_special_event))
+	var map: MapData = RunManager.current_map
+	parts.append(str(map.current_node_id))
+	parts.append(str(map.get_node(map.current_node_id).node_type))
+	for rng in [RngManager.deck_rng, RngManager.enemy_rng, RngManager.loot_rng, RngManager.event_rng]:
+		parts.append(str(rng.state))
+	return "|".join(parts)
+
+
+func _test_run_save_each_room() -> void:
+	var kinds := {
+		"a fight": MapNode.NodeType.COMBAT, "an elite": MapNode.NodeType.ELITE, "an event": MapNode.NodeType.EVENT,
+		"a shop": MapNode.NodeType.SHOP, "a rest site": MapNode.NodeType.REST, "a Mystery": MapNode.NodeType.MYSTERY,
+		"the Sword in the Stone": MapNode.NodeType.SWORD_IN_STONE, "the boss": MapNode.NodeType.BOSS,
+	}
+	for label in kinds:
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), 5150)
+		RunManager.current_map = null
+		var scene = load("res://scenes/map/map_scene.tscn").instantiate()
+		get_tree().root.add_child(scene)
+		var arrived := RunSave.read()
+		var map: MapData = RunManager.current_map
+		var node: MapNode = map.get_node(map.starting_node_ids[0])
+		node.node_type = kinds[label]
+		node.quest_giver_id = &""
+		node.scripted_event_id = &""
+		node.crossing_to = &""
+		scene._enter_node(node)
+		_hold_scene_change()
+		var opened := _room_print()
+		var saved := RunSave.read()
+		var at: int = saved["run"]["map"]["at"] if saved["status"] == RunSave.Status.OK else -2
+		scene.queue_free()
+		await get_tree().process_frame
+		RunManager.pending_enemies.clear()
+		RunManager.pending_special_event = &""
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), 7)
+		RunManager.restore_state(saved["run"])
+		scene = load("res://scenes/map/map_scene.tscn").instantiate()
+		get_tree().root.add_child(scene)
+		await get_tree().process_frame
+		_hold_scene_change()
+		_check("arriving on the map saves the run, before %s" % label,
+			arrived["status"] == RunSave.Status.OK and not arrived["run"]["room_open"])
+		_check("stepping onto %s saves the run there, with its room open" % label,
+			at == node.id and saved["run"]["room_open"] and saved["run"]["map"]["nodes"][at]["type"] == kinds[label])
+		_check("%s continued from its save opens again with the same rolls" % label,
+			_room_print() == opened and not RunManager.resume_room)
+		RunManager.pending_enemies.clear()
+		RunManager.pending_special_event = &""
+		RunManager.pending_act_complete = false
+		scene.queue_free()
+		await get_tree().process_frame
+
+
+func _write_test_file(text: String) -> void:
+	var f := FileAccess.open(RunSave.path, FileAccess.WRITE)
+	f.store_string(text)
+	f.close()
+
+
+func _test_run_save_refusals() -> void:
+	_run_with_everything()
+	RunManager.save_run()
+	var good := FileAccess.get_file_as_string(RunSave.path)
+	var gold := RunManager.gold
+	var cases := {
+		"a file that is not a save": ["{{{ this is not a save", RunSave.Status.CORRUPT],
+		"a save from another version": [good.replace("version=%d" % RunSave.VERSION, "version=%d" % (RunSave.VERSION + 1)),
+			RunSave.Status.OTHER_VERSION],
+		"a save missing a field": [good.replace("\"gold\": %d," % gold, ""), RunSave.Status.CORRUPT],
+		"a save naming a card the game does not have": [good.replace("\"Clinging Grief\"", "\"No Such Card\""),
+			RunSave.Status.CORRUPT],
+		"an empty file": ["", RunSave.Status.CORRUPT],
+	}
+	for label in cases:
+		var text: String = cases[label][0]
+		_write_test_file(text)
+		var read := RunSave.read()
+		_check("%s is refused, with a reason (%s)" % [label, read["reason"]],
+			text != good and read["status"] == cases[label][1] and read["reason"] != "" and read["run"].is_empty())
+	_check("a refused save changes nothing in the run", RunManager.gold == gold and RunManager.run_active)
+	RunSave.erase()
+	_check("no file reads as no save", RunSave.read()["status"] == RunSave.Status.NONE)
+	_run_with_everything()
+	RunManager.save_run()
+	DirAccess.rename_absolute(RunSave.path, RunSave.path + ".tmp")
+	_check("a save cut off between its two steps is taken up whole", RunSave.read()["status"] == RunSave.Status.OK)
+
+
+func _test_run_save_ends() -> void:
+	_run_with_everything()
+	RunManager.save_run()
+	RunManager.end_run(false)
+	_check("a loss erases the save", not RunSave.exists() and not RunManager.has_save)
+	_run_with_everything()
+	RunManager.save_run()
+	RunManager.close_run()
+	_check("an abandon erases the save", not RunSave.exists())
+	_run_with_everything()
+	RunManager.save_run()
+	var scene = load("res://scenes/demo/demo_end_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	_check("the demo's end erases the save", not RunSave.exists() and not RunManager.run_active)
+	scene.queue_free()
+	await get_tree().process_frame
+	_run_with_everything()
+	RunManager.save_run()
+	RunManager.leave_run()
+	_check("leaving a run for the title keeps its save", RunSave.exists())

@@ -67,6 +67,7 @@ var _available_nodes: Array = []
 var _map_x_offset := 0.0  # horizontal centering shift for the node graph
 var _pledge_anim_active := false  # true while a flourish plays: the rewrite or a quest mark
 var _flourish: MapFlourish = null
+var _save_queued := false  # a save of a change made on the map waits for the end of the frame
 
 func _ready() -> void:
 	# A map opened before the splash and the title could measure its glyphs (a direct launch, a
@@ -91,6 +92,14 @@ func _ready() -> void:
 	# consume_map_boon clears the pending slot, so the later node-return reloads no-op.
 	RunManager.consume_map_boon()
 
+	# The run saves on arriving here, and a continue whose save was taken on the step onto a node opens
+	# that room again (below, once the map is built), keeping the save from that step.
+	var reopen := RunManager.resume_room
+	RunManager.resume_room = false
+	if not reopen:
+		RunManager.room_open = false
+		RunManager.save_run()
+
 	_build_ui()
 	_create_map_display()
 	_update_node_states()
@@ -111,6 +120,34 @@ func _ready() -> void:
 	# to react locally rather than waiting for a scene reload.)
 	Events.title_earned.connect(_on_title_state_changed_locally)
 	Events.title_equipped.connect(_on_title_state_changed_locally)
+
+	# What the player changes on the map (an item used, a title worn or spent, a relic's mode) is
+	# saved too, so a page closed on the map keeps it.
+	for sig in [Events.consumables_changed, Events.title_equipped, Events.title_active_spent,
+			Events.excalibur_mode_changed, Events.thurible_mode_changed, Events.relic_acquired,
+			Events.realm_standing_changed, Events.passion_changed]:
+		sig.connect(_save_soon)
+
+	if reopen:
+		var node := RunManager.current_map.get_node(RunManager.current_map.current_node_id)
+		if node:
+			_open_room.call_deferred(node)
+
+
+## Queues one save for the end of the frame, however many changes the map made in it. Never while a
+## room is open: the save taken on the step onto its node must stand, or a continue would open the
+## room on what it has since rolled.
+func _save_soon(_a = null, _b = null, _c = null) -> void:
+	if _save_queued:
+		return
+	_save_queued = true
+	_save_now.call_deferred()
+
+
+func _save_now() -> void:
+	_save_queued = false
+	if not RunManager.room_open:
+		RunManager.save_run()
 
 
 func _on_title_state_changed_locally(_a = null, _b = null, _c = null) -> void:
@@ -1812,11 +1849,16 @@ func _enter_node(node: MapNode) -> void:
 	if RunManager.pending_skip_node and node.node_type != MapNode.NodeType.BOSS and not way_back:
 		RunManager.pending_skip_node = false
 		info_label.text = "You took the shortcut, skipping ahead."
+		RunManager.save_run()
 		return
 
 	if node.crossing_to != &"":
 		_take_crossing(node, way_back)
 		return
+	# The run saves on the step, before the room rolls anything, so quitting inside the room and
+	# continuing opens it again from its start with the same rolls.
+	RunManager.room_open = true
+	RunManager.save_run()
 	_open_room(node)
 
 
@@ -1881,6 +1923,7 @@ func _start_combat(enemies: Array[EnemyData], gold_reward: int = 0,
 	# An empty table has already said so loudly. Opening a fight against nobody would hide that.
 	if enemies.is_empty():
 		RunManager.pending_act_complete = false
+		RunManager.room_open = false
 		return
 	RunManager.pending_enemies.clear()
 	for e in enemies:

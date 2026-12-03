@@ -774,6 +774,27 @@ static func get_curse_card(id: StringName) -> CardData:
 	return null
 
 
+## Every curse a run can carry, fresh. The run save rebuilds a deck's curses from these.
+static func build_curse_cards() -> Array[CardData]:
+	return [_curse_clinging_grief()]
+
+
+## Every card a run deck can hold, by name: the keeper's starter deck and both pole pools, the
+## generic pool, the memory cards, the curses and the cards built by id. Names are unique across
+## these (the content linter's rule), which is what lets the run save keep a deck as names. The
+## cards are templates: a deck takes a duplicate_card() of one.
+static func build_card_index(character: CharacterData) -> Dictionary:
+	var piles: Array = [_build_generic_pool(), build_memory_cards(), build_curse_cards(), [_inner_fire()]]
+	if character:
+		piles.append_array([character.starting_deck, character.primary_cards, character.secondary_cards])
+	var index := {}
+	for pile in piles:
+		for card in pile:
+			if not index.has(card.card_name):
+				index[card.card_name] = card
+	return index
+
+
 ## The Shade at the Cross's parting curse: you scattered him with his grief unspoken, and some of
 ## it stayed. An unplayable card that just crowds your hand, the price of the cold dismissal.
 static func _curse_clinging_grief() -> CardData:

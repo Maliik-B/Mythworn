@@ -25,6 +25,8 @@ func _ready() -> void:
 	if RunManager.is_peoples_champion() and not RunManager.has_excalibur() \
 			and not RunManager.has_abdicated:
 		RunManager.award_title(&"peoples_champion")
+	# The demo's end is the run's end: its save goes, so the title offers no Continue.
+	RunManager.close_run()
 	_build_ui()
 	AudioManager.play_music("victory")
 
@@ -376,11 +378,11 @@ func _on_link_pressed(url: String) -> void:
 
 func _on_play_again() -> void:
 	AudioManager.play_sfx("button_click")
-	RunManager.run_active = false
+	RunManager.close_run()
 	SceneTransition.change_scene("res://scenes/character_select/character_select_scene.tscn")
 
 
 func _on_return_to_title() -> void:
 	AudioManager.play_sfx("button_click")
-	RunManager.run_active = false
+	RunManager.close_run()
 	SceneTransition.change_scene("res://scenes/title/title_screen.tscn")

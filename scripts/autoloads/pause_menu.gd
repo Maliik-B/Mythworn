@@ -399,7 +399,7 @@ func _hide_confirm() -> void:
 
 func _on_confirm_abandon() -> void:
 	AudioManager.play_sfx("button_click")
-	RunManager.run_active = false
+	RunManager.close_run()
 	_hide_menu()
 	SceneTransition.change_scene("res://scenes/title/title_screen.tscn")
 

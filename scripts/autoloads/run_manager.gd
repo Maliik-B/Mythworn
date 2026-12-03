@@ -69,6 +69,17 @@ var pending_skip_node: bool = false
 var run_start_time: int = 0 # msec from Time.get_ticks_msec()
 var run_stats: Dictionary = {}
 
+# --- The run save (RunSave) ---
+# True from the step onto a node until the player is back on the map: the save then on disk is the
+# one taken on that step, and nothing may overwrite it with what the room has since rolled.
+var room_open: bool = false
+# Set by a continue whose save was taken on the step onto a node: the map opens that room again,
+# from its start, as soon as it is built.
+var resume_room: bool = false
+# True once this run has a save on disk. Before the first map (the send-off and the pledge) there is
+# nothing to continue, so the pause menu offers no save.
+var has_save: bool = false
+
 # --- Realm tracking ---
 # current_realm is a StringName id; resolve via RealmRegistry.get_realm()
 var current_realm_id: StringName = &"camelot"
@@ -279,6 +290,9 @@ func start_run(character: CharacterData, seed_value: int = -1, starting_realm: S
 	pending_combat_boon = &""
 	pending_skip_node = false
 	pending_act_complete = false
+	room_open = false
+	resume_room = false
+	has_save = false
 	excalibur_mode = ExcaliburMode.SWORD
 	thurible_mode = ThuribleMode.BLAZING
 	philosophy_id = &""
@@ -355,8 +369,201 @@ func advance_act() -> void:
 
 
 func end_run(victory: bool) -> void:
-	run_active = false
+	close_run()
 	Events.run_ended.emit(victory)
+
+
+## Ends the run for good, at a loss, the demo's end or an abandon, and erases its save, so a run
+## that is over can never be continued. Safe to call twice.
+func close_run() -> void:
+	run_active = false
+	room_open = false
+	resume_room = false
+	has_save = false
+	RunSave.erase()
+
+
+## Leaves the run with its save kept, for the title's Continue (the pause menu's Save and Quit).
+func leave_run() -> void:
+	run_active = false
+	room_open = false
+	resume_room = false
+
+
+## Writes the run's save as it stands now. Returns false if nothing was written.
+func save_run() -> bool:
+	if not run_active:
+		return false
+	var written := RunSave.write()
+	has_save = has_save or written
+	return written
+
+
+## The run as plain values, for RunSave. It holds everything a continued run needs and nothing a room
+## holds: a save is taken on the map or on the step onto a node, when the room hand-offs (the
+## enemies, the rewards, a held event page, a VN) are empty, and the room is rebuilt on entry.
+func save_state() -> Dictionary:
+	var deck: Array = []
+	for card in current_deck:
+		deck.append(RunSave.card_to_dict(card))
+	var relic_names: Array = []
+	for r in relics:
+		relic_names.append(r.relic_name)
+	var consumable_ids: Array = []
+	for c in consumables:
+		consumable_ids.append(String(c.id))
+	var home := {}
+	if is_abroad():
+		home = {"realm": String(_home_realm_id), "map": RunSave.map_to_dict(_home_map),
+			"config": RunSave.config_to_dict(_home_config)}
+	var crossing := {}
+	for key in last_crossing:
+		var v = last_crossing[key]
+		crossing[key] = String(v) if v is StringName else v
+	var memory := {}
+	for realm_id in realm_memory:
+		memory[String(realm_id)] = String(realm_memory[realm_id])
+	var schedule := {}
+	for ordinal in scripted_event_schedule:
+		schedule[ordinal] = String(scripted_event_schedule[ordinal])
+	var quests := {}
+	for quest_id in active_quests:
+		quests[String(quest_id)] = active_quests[quest_id].duplicate()
+	return {
+		"character": RunSave.CHARACTER_ID,
+		"deck": deck,
+		"relics": relic_names,
+		"consumables": consumable_ids,
+		"pet": String(pet_id),
+		"gold": gold,
+		"act": current_act,
+		"hp": current_hp,
+		"max_hp": max_hp,
+		"passion": passion.current_value if passion else 0,
+		"map": RunSave.map_to_dict(current_map),
+		"room_open": room_open,
+		"realm": String(current_realm_id),
+		"visited": RunSave.strings(visited_realm_ids),
+		"config": RunSave.config_to_dict(realm_config),
+		"home": home,
+		"last_crossing": crossing,
+		"realm_memory": memory,
+		"ordinary_event_count": ordinary_event_count,
+		"scripted_event_schedule": schedule,
+		"pending_map_boon": String(pending_map_boon),
+		"pending_combat_boon": String(pending_combat_boon),
+		"pending_skip_node": pending_skip_node,
+		"elapsed": get_run_elapsed_seconds(),
+		"stats": run_stats.duplicate(),
+		"titles": {
+			"earned": RunSave.strings(earned_title_ids),
+			"slots": RunSave.strings(active_title_slots),
+			"left": RunSave.string_keys(_title_has_left_origin),
+			"returned": RunSave.string_keys(_title_has_returned),
+			"reclaimed": RunSave.string_keys(_title_reclaimed),
+			"hp_bonus": _title_applied_max_hp_bonus,
+			"charges": RunSave.string_keys(_title_active_charges),
+		},
+		"excalibur_mode": excalibur_mode,
+		"thurible_mode": thurible_mode,
+		"philosophy_id": String(philosophy_id),
+		"philosophy_strength_tier": philosophy_strength_tier,
+		"together_subchoice": String(together_subchoice),
+		"kings_reputation": kings_reputation,
+		"last_btk_score": last_btk_score,
+		"last_btk_tier": last_btk_tier,
+		"has_abdicated": has_abdicated,
+		"standing": RunSave.string_keys(realm_standing),
+		"quests": quests,
+		"rng": RngManager.get_save_state(),
+		"encounters": EnemyPool.get_encounter_state(),
+	}
+
+
+## Puts a saved run back, from a run RunSave.read has checked. Fields are written directly: nothing
+## here calls add_relic, award_title, equip_title, set_current_realm or apply_realm_config, whose
+## side effects (pickup bonuses, max HP, tier changes, items expiring at a border, a Passion shift)
+## already happened in the run that was saved.
+func restore_state(run: Dictionary) -> void:
+	current_character = CharacterPool.build_emo_hybrid()
+	current_deck = RunSave.deck_from_list(run["deck"], current_character)
+	relics.clear()
+	for relic_name in run["relics"]:
+		relics.append(RelicPool.get_relic_by_name(relic_name))
+	consumables.clear()
+	for id in run["consumables"]:
+		consumables.append(ConsumablePool.get_consumable(StringName(id)))
+	pet_id = StringName(run["pet"])
+	gold = run["gold"]
+	current_act = run["act"]
+	current_hp = run["hp"]
+	max_hp = run["max_hp"]
+	passion = PassionState.new()
+	passion.current_value = run["passion"]
+	current_map = RunSave.map_from_dict(run["map"])
+	current_realm_id = StringName(run["realm"])
+	visited_realm_ids = RunSave.names(run["visited"])
+	realm_config = RunSave.config_from_dict(run["config"])
+	_clear_crossing()
+	if not run["home"].is_empty():
+		_home_realm_id = StringName(run["home"]["realm"])
+		_home_map = RunSave.map_from_dict(run["home"]["map"])
+		_home_config = RunSave.config_from_dict(run["home"]["config"])
+	last_crossing = {}
+	for key in run["last_crossing"]:
+		var v = run["last_crossing"][key]
+		last_crossing[key] = StringName(v) if key in ["from", "to"] else v
+	realm_memory = {}
+	for realm_id in run["realm_memory"]:
+		realm_memory[StringName(realm_id)] = StringName(run["realm_memory"][realm_id])
+	ordinary_event_count = run["ordinary_event_count"]
+	scripted_event_schedule = {}
+	for ordinal in run["scripted_event_schedule"]:
+		scripted_event_schedule[ordinal] = StringName(run["scripted_event_schedule"][ordinal])
+	pending_map_boon = StringName(run["pending_map_boon"])
+	pending_combat_boon = StringName(run["pending_combat_boon"])
+	pending_skip_node = run["pending_skip_node"]
+	run_start_time = Time.get_ticks_msec() - int(run["elapsed"]) * 1000
+	run_stats = run["stats"].duplicate()
+	var titles: Dictionary = run["titles"]
+	earned_title_ids = RunSave.names(titles["earned"])
+	active_title_slots = RunSave.names(titles["slots"])
+	_title_has_left_origin.assign(RunSave.name_keys(titles["left"]))
+	_title_has_returned.assign(RunSave.name_keys(titles["returned"]))
+	_title_reclaimed.assign(RunSave.name_keys(titles["reclaimed"]))
+	_title_applied_max_hp_bonus = titles["hp_bonus"]
+	_title_active_charges.assign(RunSave.name_keys(titles["charges"]))
+	excalibur_mode = run["excalibur_mode"]
+	thurible_mode = run["thurible_mode"]
+	philosophy_id = StringName(run["philosophy_id"])
+	philosophy_strength_tier = run["philosophy_strength_tier"]
+	together_subchoice = StringName(run["together_subchoice"])
+	kings_reputation = float(run["kings_reputation"])
+	last_btk_score = float(run["last_btk_score"])
+	last_btk_tier = run["last_btk_tier"]
+	has_abdicated = run["has_abdicated"]
+	realm_standing.assign(RunSave.name_keys(run["standing"]))
+	active_quests = {}
+	for quest_id in run["quests"]:
+		active_quests[StringName(quest_id)] = run["quests"][quest_id].duplicate()
+	RngManager.load_save_state(run["rng"])
+	EnemyPool.set_encounter_state(run["encounters"])
+	# Nothing is waiting between rooms at a save point.
+	pending_enemies.clear()
+	pending_gold_reward = 0
+	pending_relic_reward = false
+	pending_relic_is_boss = false
+	pending_act_complete = false
+	pending_special_event = &""
+	pending_event_combat = false
+	event_story = {}
+	pending_vn = null
+	pending_vn_queue.clear()
+	pending_vn_next = "res://scenes/map/map_scene.tscn"
+	run_active = true
+	has_save = true
+	room_open = run["room_open"]
+	resume_room = room_open
 
 
 func add_card_to_deck(card: CardData) -> void:

@@ -301,5 +301,5 @@ func _on_next_act() -> void:
 
 func _on_new_run() -> void:
 	AudioManager.play_sfx("button_click")
-	RunManager.run_active = false
+	RunManager.close_run()
 	SceneTransition.change_scene("res://scenes/map/map_scene.tscn")
