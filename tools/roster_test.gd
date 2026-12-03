@@ -6274,6 +6274,7 @@ func _test_run_save() -> void:
 	_test_run_save_refusals()
 	await _test_run_save_ends()
 	await _test_title_continue()
+	_test_pause_save_and_quit()
 	RunSave.erase()
 	RunSave.path = RunSave.DEFAULT_PATH
 
@@ -6642,3 +6643,36 @@ func _button_above(btn: Button, other_text: String) -> bool:
 		if siblings[i] is Button and siblings[i].text == other_text:
 			return siblings.find(btn) < i
 	return false
+
+
+## The pause menu's Save and Quit: offered once the run has a save, it keeps the map's latest on the
+## map and the step's save inside a room; the abandon says the save goes too.
+func _test_pause_save_and_quit() -> void:
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 99)
+	PauseMenu._show_menu()
+	var before_first_map: bool = PauseMenu._save_quit_btn.visible
+	PauseMenu._hide_menu()
+	_run_with_everything()
+	RunManager.save_run()
+	PauseMenu._show_menu()
+	var with_save: bool = PauseMenu._save_quit_btn.visible
+	PauseMenu._hide_menu()
+	_check("Save and Quit is offered once the run has a save, and not before",
+		with_save and not before_first_map)
+	RunManager.add_gold(5)
+	var gold := RunManager.gold
+	PauseMenu._on_save_and_quit()
+	_hold_scene_change()
+	var on_map := RunSave.read()
+	_check("Save and Quit on the map saves the run as it stands and keeps it",
+		on_map["status"] == RunSave.Status.OK and on_map["run"]["gold"] == gold and not RunManager.run_active)
+	RunManager.restore_state(on_map["run"])
+	RunManager.room_open = true
+	RunManager.save_run()
+	RunManager.add_gold(40)
+	PauseMenu._on_save_and_quit()
+	_hold_scene_change()
+	_check("Save and Quit inside a room keeps the save from the step onto it",
+		RunSave.read()["run"]["gold"] == gold)
+	_check("the abandon says the run's save goes with it",
+		PauseMenu._confirm_msg.text.ends_with("The run and its save will be deleted."))

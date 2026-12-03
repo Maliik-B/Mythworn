@@ -16,6 +16,8 @@ var _visible := false
 var _overlay: ColorRect
 var _panel: PanelContainer
 var _abandon_btn: Button
+var _save_quit_btn: Button
+var _confirm_msg: Label
 var _confirm_container: VBoxContainer
 var _settings_container: VBoxContainer
 var _main_buttons_container: VBoxContainer
@@ -78,8 +80,10 @@ func _show_menu() -> void:
 	_panel.visible = true
 	get_tree().paused = true
 
-	# Update abandon button visibility
+	# Update abandon button visibility. Save and Quit needs a save to keep: before the first map (the
+	# send-off and the pledge) a run has none.
 	_abandon_btn.visible = RunManager.run_active
+	_save_quit_btn.visible = RunManager.run_active and RunManager.has_save
 
 	# Reset sub-panels
 	_showing_confirm = false
@@ -173,6 +177,10 @@ func _build_ui() -> void:
 	settings_btn.pressed.connect(_on_settings)
 	_main_buttons_container.add_child(settings_btn)
 
+	_save_quit_btn = _create_button("Save and Quit", 18)
+	_save_quit_btn.pressed.connect(_on_save_and_quit)
+	_main_buttons_container.add_child(_save_quit_btn)
+
 	_abandon_btn = _create_button("Abandon Run", 18)
 	_abandon_btn.pressed.connect(_on_abandon)
 	_main_buttons_container.add_child(_abandon_btn)
@@ -189,12 +197,12 @@ func _build_ui() -> void:
 	_confirm_container.visible = false
 	root_vbox.add_child(_confirm_container)
 
-	var confirm_msg = Label.new()
-	confirm_msg.text = "Are you sure?\nProgress will be lost."
-	confirm_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	confirm_msg.add_theme_font_size_override("font_size", 18)
-	confirm_msg.add_theme_color_override("font_color", Color(0.9, 0.5, 0.4))
-	_confirm_container.add_child(confirm_msg)
+	_confirm_msg = Label.new()
+	_confirm_msg.text = "Are you sure?\nThe run and its save will be deleted."
+	_confirm_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_confirm_msg.add_theme_font_size_override("font_size", 18)
+	_confirm_msg.add_theme_color_override("font_color", Color(0.9, 0.5, 0.4))
+	_confirm_container.add_child(_confirm_msg)
 
 	var confirm_row = HBoxContainer.new()
 	confirm_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -374,6 +382,17 @@ func _on_settings() -> void:
 func _on_abandon() -> void:
 	AudioManager.play_sfx("button_click")
 	_show_confirm()
+
+
+## Back to the title with the run kept for Continue. On the map the run is saved as it stands; inside a
+## room the save from the step onto its node stands, so Continue opens that room from its start.
+func _on_save_and_quit() -> void:
+	AudioManager.play_sfx("button_click")
+	if not RunManager.room_open:
+		RunManager.save_run()
+	RunManager.leave_run()
+	_hide_menu()
+	SceneTransition.change_scene("res://scenes/title/title_screen.tscn")
 
 
 func _on_quit() -> void:
