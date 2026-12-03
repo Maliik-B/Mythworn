@@ -104,6 +104,7 @@ func _ready() -> void:
 	await _test_crossing_stage()
 	await _test_event_page()
 	await _test_shop_stall()
+	await _test_mystery_steps_once()
 	_test_scene_scripts_compile()
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
 	get_tree().quit(_fails)
@@ -6215,4 +6216,37 @@ func _test_shop_stall() -> void:
 	_check("a title's discount is said on the desk", discount != null and discount.text.find("30% off") != -1)
 	kind_shop.queue_free()
 	RunManager.equip_title(0, &"")
+	await get_tree().process_frame
+
+
+## Stops the scene change a room just asked for, so a test can open a room on a map it holds without
+## the test scene being swapped out. SceneTransition's fade has not run a frame yet, so killing the
+## tweens leaves nothing half done; the overlay hands the mouse back.
+func _hold_scene_change() -> void:
+	for t in get_tree().get_processed_tweens():
+		t.kill()
+	SceneTransition._overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+
+## A Mystery turns into a room of another kind and opens it, and the player steps onto its node once:
+## one move and one floor counted, not two.
+func _test_mystery_steps_once() -> void:
+	print("-- Mystery --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 31337)
+	RunManager.current_map = null
+	var scene = load("res://scenes/map/map_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	var map: MapData = RunManager.current_map
+	var node: MapNode = map.get_node(map.starting_node_ids[0])
+	node.node_type = MapNode.NodeType.MYSTERY
+	var floors_before: int = RunManager.run_stats.get("floors_cleared", 0)
+	scene._enter_node(node)
+	_hold_scene_change()
+	_check("a Mystery counts one floor when it is entered",
+		RunManager.run_stats.get("floors_cleared", 0) == floors_before + 1)
+	_check("a Mystery leaves the player on its node, turned into another kind",
+		map.current_node_id == node.id and node.node_type != MapNode.NodeType.MYSTERY)
+	RunManager.pending_enemies.clear()
+	RunManager.pending_special_event = &""
+	scene.queue_free()
 	await get_tree().process_frame

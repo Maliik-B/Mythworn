@@ -1817,7 +1817,14 @@ func _enter_node(node: MapNode) -> void:
 	if node.crossing_to != &"":
 		_take_crossing(node, way_back)
 		return
+	_open_room(node)
 
+
+## Opens the room on the node the player stands on: a fight, an event, a rest site, a shop, or a
+## Mystery's roll. The step onto the node (the move, the floor count, a skip, a crossing) is
+## _enter_node's and has already happened, so a Mystery that turns into another kind opens that kind
+## here without stepping onto its node a second time.
+func _open_room(node: MapNode) -> void:
 	# Armed questline payoff: route to the quest's ambush instead of this node's normal type.
 	# (The node looked ordinary until a plea/campfire armed it; now it pays off.)
 	if _is_quest_payoff_armed(node) and not RunManager.is_quest_completed(node.quest_payoff_id):
@@ -1895,7 +1902,7 @@ func _handle_mystery(node: MapNode) -> void:
 	else:
 		node.node_type = MapNode.NodeType.SHOP
 	_update_node_visual(node)
-	_enter_node(node)
+	_open_room(node)
 
 
 func _update_node_visual(node: MapNode) -> void:
