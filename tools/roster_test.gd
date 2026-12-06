@@ -106,6 +106,7 @@ func _ready() -> void:
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	await _test_run_save()
+	_test_music()
 	_test_scene_scripts_compile()
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
 	get_tree().quit(_fails)
@@ -6700,6 +6701,151 @@ func _test_pause_save_and_quit() -> void:
 ## A save that fails is said: on the map a notice under the header, and in the pause menu Save and
 ## Quit holds with the choice to quit anyway or go back. The test points the save into a folder that
 ## does not exist, so the write fails as a full disk or a refused folder would.
+## The music: every file of MUSIC_TABLE loads with its loop settings, the intro plays until the
+## act's first step and carries on into the map, a list never plays one file twice in a row, the
+## elite and boss slots follow the fight, the victory theme plays once, and choosing a track never
+## moves a run's random streams.
+func _test_music() -> void:
+	var am := AudioManager
+	am.enabled = true
+	am.stop_music()
+	var loops := {
+		"medieval_exploration": 32.65, "pippin_the_hunchback": 34.226, "angevin_b": 27.957,
+		"lord_of_the_land": 64.969, "a_knights_challenge": 6.64, "laments_of_the_war": 29.211,
+		"minstrel_guild": 24.474, "medieval_rondo": 37.57, "teller_of_the_tales": 69.939,
+	}
+	var in_table := {}
+	for slot in am.MUSIC_TABLE:
+		for realm in am.MUSIC_TABLE[slot]:
+			var found = am.MUSIC_TABLE[slot][realm]
+			var lists: Array = found.values() if found is Dictionary else [found]
+			for list in lists:
+				for entry in list:
+					in_table[entry["file"]] = true
+	var all_load := true
+	for file in in_table:
+		all_load = all_load and load(am.MUSIC_DIR + file + ".ogg") is AudioStreamOggVorbis
+	_check("every file of the music table exists and loads as an Ogg stream", in_table.size() == 10 and all_load)
+	var loop_ok := true
+	for file in loops:
+		var s := load(am.MUSIC_DIR + file + ".ogg") as AudioStreamOggVorbis
+		loop_ok = loop_ok and s != null and s.loop and absf(s.loop_offset - loops[file]) < 0.0005
+	_check("each looping track loops from the point it was cut at", loop_ok)
+	var victory := load(am.MUSIC_DIR + "medieval_victory_theme.ogg") as AudioStreamOggVorbis
+	_check("the victory theme does not loop", victory != null and not victory.loop)
+	_check("the intro plays 4 dB under the rest",
+		am.MUSIC_TABLE["intro"]["camelot"][0]["db"] == -10.0 and am.MUSIC_TABLE["map"]["camelot"][0]["db"] == -6.0)
+	_check("a file that is not there loads as nothing", am._music_stream(am.MUSIC_DIR + "no_such_track.ogg") == null)
+
+	# The intro: no run, then a run before its first step, then after it.
+	RunManager.run_active = false
+	RunManager.pending_act_complete = false
+	RunManager.pending_event_combat = false
+	RunManager.pending_special_event = &""
+	RunManager.current_realm_id = &"camelot"
+	RunManager.current_act = 1
+	am.play_music("map")
+	_check("with no run the map slot plays Exploration", am.current_music.ends_with("medieval_exploration.ogg"))
+	var map := MapData.new()
+	var first := MapNode.new()
+	first.id = 0
+	map.nodes[0] = first
+	var elite := MapNode.new()
+	elite.id = 1
+	elite.node_type = MapNode.NodeType.ELITE
+	map.nodes[1] = elite
+	RunManager.current_map = map
+	RunManager.run_active = true
+	map.current_node_id = -1
+	am.play_music("map")
+	_check("before the act's first step the map slot still plays Exploration, carried on",
+		am.current_music.ends_with("medieval_exploration.ogg") and am.music_player.playing)
+	map.current_node_id = 0
+	am.play_music("map")
+	_check("after the first step the map slot plays the realm's map track", am.current_music.ends_with("pippin_the_hunchback.ogg"))
+	RunManager.current_realm_id = &"yggdrasil"
+	am.stop_music()
+	am.play_music("map")
+	_check("a realm with no entry plays Camelot's", am.current_music.ends_with("pippin_the_hunchback.ogg"))
+	RunManager.current_realm_id = &"camelot"
+
+	# A list never plays one file twice in a row, and plays both.
+	for slot in ["combat", "shop"]:
+		var seen := {}
+		var twice := false
+		var last := ""
+		for i in 100:
+			am.play_music("map" if slot == "combat" else "rest")
+			am.play_music(slot)
+			twice = twice or am.current_music == last
+			last = am.current_music
+			seen[last] = true
+		_check("the %s slot plays both of its files and never one twice running" % slot, seen.size() == 2 and not twice)
+
+	# Elite and boss.
+	map.current_node_id = 1
+	am.play_music("map")
+	am.play_music("combat")
+	_check("an elite node plays A Knight's Challenge", am.current_music.ends_with("a_knights_challenge.ogg"))
+	map.current_node_id = 0
+	var guardians_ok := true
+	for beat in [&"campfire_victory", &"sword_guardian_won"]:
+		am.play_music("map")
+		RunManager.pending_event_combat = true
+		RunManager.pending_special_event = beat
+		am.play_music("combat")
+		guardians_ok = guardians_ok and am.current_music.ends_with("a_knights_challenge.ogg")
+	_check("the Barrow-Warden and the Beast at the Stone play A Knight's Challenge", guardians_ok)
+	RunManager.pending_special_event = &"raider_hunt_won"
+	am.play_music("map")
+	am.play_music("combat")
+	_check("another event's fight plays the ordinary fight list",
+		am.current_music.ends_with("angevin_b.ogg") or am.current_music.ends_with("lord_of_the_land.ogg"))
+	RunManager.pending_event_combat = false
+	RunManager.pending_special_event = &""
+	RunManager.pending_act_complete = true
+	am.play_music("map")
+	Events.combat_started.emit()
+	_check("a boss fight plays Laments of the War", am.current_music.ends_with("laments_of_the_war.ogg"))
+	RunManager.current_act = 2
+	am.play_music("map")
+	Events.combat_started.emit()
+	_check("an act with no boss entry plays Act 1's", am.current_music.ends_with("laments_of_the_war.ogg"))
+	RunManager.current_act = 1
+	RunManager.pending_act_complete = false
+
+	# Victory plays once.
+	am.play_music("victory")
+	var playing_victory: bool = am.current_music.ends_with("medieval_victory_theme.ogg")
+	am.music_player.finished.emit()
+	_check("the victory theme is not started again when it ends",
+		playing_victory and am.current_music == "" and am.current_slot == "")
+	am.play_music("no_such_slot")
+	_check("a slot the table does not have plays nothing", am.current_music == "")
+
+	# Choosing music never moves a run's streams.
+	RngManager.setup_run(4242)
+	var plain: Array = []
+	for i in 40:
+		plain.append(RngManager.enemy_rng.randi())
+		plain.append(RngManager.event_rng.randi())
+	var plain_state := RngManager.get_save_state()
+	RngManager.setup_run(4242)
+	var with_music: Array = []
+	for i in 40:
+		am.play_music("map")
+		am.play_music("combat")
+		am.play_music("shop")
+		with_music.append(RngManager.enemy_rng.randi())
+		with_music.append(RngManager.event_rng.randi())
+	_check("a run rolls the same with the music on or off", plain == with_music and plain_state == RngManager.get_save_state())
+
+	am.stop_music()
+	am.enabled = false
+	RunManager.run_active = false
+	RunManager.current_map = null
+
+
 func _test_failed_save_reported() -> void:
 	var good_path := RunSave.path
 	RunSave.path = "user://no_such_folder_r6b/run.cfg"
