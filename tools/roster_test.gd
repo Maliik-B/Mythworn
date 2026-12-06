@@ -6582,9 +6582,10 @@ func _test_title_continue() -> void:
 	_run_with_everything()
 	RunManager.save_run()
 	var map: MapData = RunManager.current_map
-	var expected := "You are on floor %d of Act 1 in %s, with %d of %d HP and %d gold." % [
-		map.get_node(map.current_node_id).floor_num + 1, RealmRegistry.get_realm(&"camelot").display_name,
-		RunManager.current_hp, RunManager.max_hp, RunManager.gold]
+	var expected: Array = [RealmRegistry.get_realm(&"camelot").display_name,
+		"Act 1 · Floor %d" % (map.get_node(map.current_node_id).floor_num + 1),
+		"HP %d / %d" % [RunManager.current_hp, RunManager.max_hp], "Gold %d" % RunManager.gold]
+	var run_line := "Deck %d · Relics %d · Played " % [RunManager.current_deck.size(), RunManager.relics.size()]
 	var gold := RunManager.gold
 	RunManager.leave_run()
 	var title := _open_title()
@@ -6592,8 +6593,25 @@ func _test_title_continue() -> void:
 	_check("with a run saved, the title offers Continue above Begin",
 		btn != null and btn.text == "Continue" and btn.get_parent().get_children().find(btn) >= 0
 		and _button_above(btn, "Begin"))
-	_check("under Continue, the title says where the run stands (%s)" % (title._stand_label.text if title._stand_label else ""),
-		title._stand_label != null and title._stand_label.text == expected)
+	var shown: Array = []
+	if title._stand_panel:
+		for lbl in title._stand_panel.find_children("*", "Label", true, false):
+			shown.append(lbl.text)
+	var all_there := title._stand_panel != null
+	for words in expected:
+		all_there = all_there and shown.has(words)
+	var run_shown := false
+	for words in shown:
+		run_shown = run_shown or String(words).begins_with(run_line)
+	all_there = all_there and run_shown
+	var sigils: Array = title._stand_panel.find_children("*", "TextureRect", true, false) if title._stand_panel else []
+	all_there = all_there and sigils.size() == 1
+	_check("under Continue, a framed report says where the run stands (%s)" % ", ".join(PackedStringArray(shown)),
+		all_there and title._stand_panel.find_children("*", "PanelContainer", true, false).size() == 1)
+	var start: Dictionary = title_script().stand_labels({"realm": "Camelot", "realm_id": "camelot", "act": 1,
+		"floor": 0, "hp": 80, "max_hp": 80, "gold": 50, "deck": 11, "relics": 2, "elapsed": 3725})
+	_check("before the first step the report says the start of the act, and the time played reads in hours",
+		start["place"] == "Start of Act 1" and start["run"] == "Deck 11 · Relics 2 · Played 1:02:05")
 	title._on_start()
 	_check("Begin over a saved run asks first", title._confirm.visible and RunSave.exists())
 	title._on_confirm_back()

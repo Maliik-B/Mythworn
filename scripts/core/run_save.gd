@@ -478,8 +478,9 @@ static func name_keys(d: Dictionary) -> Dictionary:
 	return out
 
 
-## Where a saved run stands, for the title: {"realm": the realm's name, "act", "floor" (0 before the
-## first step), "hp", "max_hp", "gold"}. Read off a checked run.
+## Where a saved run stands, for the title: {"realm": the realm's name, "realm_id", "act", "floor" (0
+## before the first step), "hp", "max_hp", "gold", "deck" and "relics" (how many), "elapsed" (seconds
+## played)}. Read off a checked run.
 static func describe(run: Dictionary) -> Dictionary:
 	var realm_id := StringName(run["realm"])
 	var m: Dictionary = run["map"]
@@ -490,5 +491,6 @@ static func describe(run: Dictionary) -> Dictionary:
 	var floor_num := 0
 	if not m.is_empty() and m["at"] != -1:
 		floor_num = int(m["nodes"][m["at"]]["floor"]) + 1
-	return {"realm": realm.display_name if realm else String(realm_id), "act": run["act"], "floor": floor_num,
-		"hp": run["hp"], "max_hp": run["max_hp"], "gold": run["gold"]}
+	return {"realm": realm.display_name if realm else String(realm_id), "realm_id": String(realm_id),
+		"act": run["act"], "floor": floor_num, "hp": run["hp"], "max_hp": run["max_hp"], "gold": run["gold"],
+		"deck": run["deck"].size(), "relics": run["relics"].size(), "elapsed": int(run["elapsed"])}

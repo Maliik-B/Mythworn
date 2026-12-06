@@ -3,8 +3,12 @@ extends Control
 ## stands, and asks before Begin starts a new run over it. A save it cannot use is named in Continue's
 ## place, and in a browser that will not keep saved data the title says so.
 
-const STAND_LINE := "You are on floor %d of Act %d in %s, with %d of %d HP and %d gold."
-const STAND_LINE_AT_START := "You are at the start of Act %d in %s, with %d of %d HP and %d gold."
+## The colours the map's bottom bar draws HP and gold in, so the report reads the same.
+const HP_COLOUR := Color(0.9, 0.3, 0.3)
+const GOLD_COLOUR := Color(0.95, 0.85, 0.3)
+const FRAME_GOLD := Color(0.8, 0.6, 0.25)
+const INK_GOLD := Color(0.9, 0.8, 0.5)
+const INK_MUTED := Color(0.65, 0.6, 0.5)
 const REFUSED_CORRUPT := "Your saved run could not be read, so it cannot be continued."
 const REFUSED_VERSION := "Your saved run is from another version of the game, so it cannot be continued."
 const CONFIRM_NEW_RUN := "Begin a new run? The run you saved will be deleted."
@@ -15,7 +19,8 @@ var _time := 0.0
 ## What RunSave.read found when the title opened.
 var _saved: Dictionary = {}
 var _continue_btn: Button = null
-var _stand_label: Label = null
+## The report under Continue: a framed panel of where the saved run stands.
+var _stand_panel: Control = null
 var _notice_label: Label = null
 var _storage_label: Label = null
 var _confirm: Control = null
@@ -34,11 +39,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-## Where a saved run stands, in one sentence for under Continue.
-static func stand_line(where: Dictionary) -> String:
-	if where["floor"] <= 0:
-		return STAND_LINE_AT_START % [where["act"], where["realm"], where["hp"], where["max_hp"], where["gold"]]
-	return STAND_LINE % [where["floor"], where["act"], where["realm"], where["hp"], where["max_hp"], where["gold"]]
+## The plain labels the report under Continue is made of, from RunSave.describe.
+static func stand_labels(where: Dictionary) -> Dictionary:
+	var place := "Start of Act %d" % where["act"]
+	if where["floor"] > 0:
+		place = "Act %d · Floor %d" % [where["act"], where["floor"]]
+	return {
+		"realm": where["realm"],
+		"place": place,
+		"hp": "HP %d / %d" % [where["hp"], where["max_hp"]],
+		"gold": "Gold %d" % where["gold"],
+		"run": "Deck %d · Relics %d · Played %s" % [where["deck"], where["relics"], played(where["elapsed"])],
+	}
+
+
+## Time played, as the map's clock shows it: minutes and seconds, with hours once there are any.
+static func played(seconds: int) -> String:
+	if seconds >= 3600:
+		return "%d:%02d:%02d" % [seconds / 3600, (seconds / 60) % 60, seconds % 60]
+	return "%d:%02d" % [seconds / 60, seconds % 60]
 
 
 ## The line said in Continue's place for a save that cannot be used, or "" for one that can (or none).
@@ -129,9 +148,9 @@ func _build_ui() -> void:
 		_continue_btn = _make_button("Continue", Vector2(320, 70), 24, 12, Vector2(20, 12))
 		_continue_btn.pressed.connect(_on_continue)
 		center.add_child(_continue_btn)
-		_stand_label = _make_note(stand_line(RunSave.describe(_saved["run"])), Color(0.62, 0.58, 0.5))
-		center.add_child(_stand_label)
-		fades.append_array([_continue_btn, _stand_label])
+		_stand_panel = _build_stand_panel(RunSave.describe(_saved["run"]))
+		center.add_child(_stand_panel)
+		fades.append_array([_continue_btn, _stand_panel])
 	elif refusal_line(_saved["status"]) != "":
 		_notice_label = _make_note(refusal_line(_saved["status"]), Color(0.85, 0.55, 0.45))
 		center.add_child(_notice_label)
@@ -208,6 +227,61 @@ func _make_button(text: String, min_size: Vector2, font_size: int, radius: int, 
 	btn.add_theme_color_override("font_color", Color(0.9, 0.8, 0.5))
 	btn.add_theme_color_override("font_hover_color", Color(1.0, 0.9, 0.6))
 	return btn
+
+
+## The report under Continue: the title's dark panel and gold frame around the realm's sigil and name,
+## the act and the floor, HP and gold in the colours the map draws them in, and the deck, the relics
+## and the time played.
+func _build_stand_panel(where: Dictionary) -> Control:
+	var words := stand_labels(where)
+	var holder := CenterContainer.new()
+	holder.modulate.a = 0.0
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.1, 0.08, 0.16, 0.92)
+	style.border_color = FRAME_GOLD
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(10)
+	style.content_margin_left = 18
+	style.content_margin_right = 18
+	style.content_margin_top = 10
+	style.content_margin_bottom = 10
+	panel.add_theme_stylebox_override("panel", style)
+	holder.add_child(panel)
+
+	# The realm's sigil beside its name, the place, the keeper's state, and the run so far.
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	panel.add_child(row)
+	var realm := RealmRegistry.get_realm(StringName(where["realm_id"]))
+	if realm and realm.sigil_path != "" and ResourceLoader.exists(realm.sigil_path):
+		var sigil := TextureRect.new()
+		sigil.texture = load(realm.sigil_path)
+		sigil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		sigil.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		sigil.custom_minimum_size = Vector2(64, 64)
+		row.add_child(sigil)
+	var lines := VBoxContainer.new()
+	lines.add_theme_constant_override("separation", 2)
+	lines.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(lines)
+	lines.add_child(_word(words["realm"], 22, INK_GOLD))
+	lines.add_child(_word(words["place"], 16, INK_MUTED))
+	var state := HBoxContainer.new()
+	state.add_theme_constant_override("separation", 14)
+	state.add_child(_word(words["hp"], 16, HP_COLOUR))
+	state.add_child(_word(words["gold"], 16, GOLD_COLOUR))
+	lines.add_child(state)
+	lines.add_child(_word(words["run"], 14, INK_MUTED))
+	return holder
+
+
+func _word(text: String, font_size: int, colour: Color) -> Label:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.add_theme_font_size_override("font_size", font_size)
+	lbl.add_theme_color_override("font_color", colour)
+	return lbl
 
 
 func _make_note(text: String, colour: Color) -> Label:
