@@ -390,10 +390,12 @@ func leave_run() -> void:
 	resume_room = false
 
 
-## Writes the run's save as it stands now. Returns false if nothing was written.
+## Writes the run's save as it stands now. Returns false only when a write was tried and failed, which
+## the map and the pause menu report: a run that is over has nothing to save, and a headless tool never
+## writes the player's own save.
 func save_run() -> bool:
-	if not run_active:
-		return false
+	if not run_active or RunSave.writes_held():
+		return true
 	var written := RunSave.write()
 	has_save = has_save or written
 	return written

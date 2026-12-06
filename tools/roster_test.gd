@@ -6275,6 +6275,7 @@ func _test_run_save() -> void:
 	await _test_run_save_ends()
 	await _test_title_continue()
 	_test_pause_save_and_quit()
+	await _test_failed_save_reported()
 	RunSave.erase()
 	RunSave.path = RunSave.DEFAULT_PATH
 
@@ -6694,3 +6695,61 @@ func _test_pause_save_and_quit() -> void:
 		RunSave.read()["run"]["gold"] == gold)
 	_check("the abandon says the run's save goes with it",
 		PauseMenu._confirm_msg.text.ends_with("The run and its save will be deleted."))
+
+
+## A save that fails is said: on the map a notice under the header, and in the pause menu Save and
+## Quit holds with the choice to quit anyway or go back. The test points the save into a folder that
+## does not exist, so the write fails as a full disk or a refused folder would.
+func _test_failed_save_reported() -> void:
+	var good_path := RunSave.path
+	RunSave.path = "user://no_such_folder_r6b/run.cfg"
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 777)
+	RunManager.current_map = null
+	var scene = load("res://scenes/map/map_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	var notice: PanelContainer = scene._save_notice
+	var said := ""
+	if notice:
+		for lbl in notice.find_children("*", "Label", true, false):
+			said = lbl.text
+	_check("a save that fails on the map is said there, under the header",
+		notice != null and notice.visible and said == scene.SAVE_FAILED_LINE)
+	scene._save_notice.hide()
+	RunManager.add_consumable(ConsumablePool.get_consumable(&"traveller_salve"))
+	await get_tree().process_frame
+	_check("a change made on the map whose save fails is said too",
+		scene._save_notice.visible and scene._save_notice.modulate.a == 1.0)
+	scene.queue_free()
+	await get_tree().process_frame
+
+	RunManager.has_save = true
+	RunManager.room_open = false
+	PauseMenu._show_menu()
+	PauseMenu._on_save_and_quit()
+	_hold_scene_change()
+	_check("Save and Quit whose save fails holds, and says so in the pause menu",
+		RunManager.run_active and PauseMenu._save_failed_container.visible
+		and not PauseMenu._main_buttons_container.visible)
+	PauseMenu._on_save_failed_back()
+	_check("Back from a failed save returns to the pause menu's buttons",
+		not PauseMenu._save_failed_container.visible and PauseMenu._main_buttons_container.visible
+		and RunManager.run_active)
+	PauseMenu._on_save_and_quit()
+	PauseMenu._on_quit_anyway()
+	_hold_scene_change()
+	_check("Quit Anyway leaves the run for the title", not RunManager.run_active)
+
+	RunSave.path = good_path
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 777)
+	RunManager.current_map = null
+	scene = load("res://scenes/map/map_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	_check("a save that succeeds says nothing", scene._save_notice == null)
+	scene.queue_free()
+	await get_tree().process_frame
+	RunManager.has_save = true
+	PauseMenu._show_menu()
+	PauseMenu._on_save_and_quit()
+	_hold_scene_change()
+	_check("Save and Quit whose save succeeds leaves at once",
+		not RunManager.run_active and not PauseMenu._save_failed_container.visible and RunSave.exists())

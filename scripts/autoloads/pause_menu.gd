@@ -12,12 +12,18 @@ const EXCLUDED_SCENES: PackedStringArray = [
 	"GameOverScene", "game_over_scene",
 ]
 
+## Said when Save and Quit's own save fails. The last save on disk still stands.
+const SAVE_FAILED_LINE := "Your run could not be saved. If you quit now, Continue will start from your last save."
+
 var _visible := false
 var _overlay: ColorRect
 var _panel: PanelContainer
 var _abandon_btn: Button
 var _save_quit_btn: Button
 var _confirm_msg: Label
+## Shown in place of the buttons when Save and Quit's own save fails: quit anyway, or go back.
+var _save_failed_container: VBoxContainer
+var _save_failed_msg: Label
 var _confirm_container: VBoxContainer
 var _settings_container: VBoxContainer
 var _main_buttons_container: VBoxContainer
@@ -40,6 +46,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		if _showing_confirm:
 			_hide_confirm()
+			get_viewport().set_input_as_handled()
+		elif _save_failed_container.visible:
+			_hide_save_failed()
 			get_viewport().set_input_as_handled()
 		elif _showing_settings:
 			_hide_settings()
@@ -90,6 +99,7 @@ func _show_menu() -> void:
 	_showing_settings = false
 	_confirm_container.visible = false
 	_settings_container.visible = false
+	_save_failed_container.visible = false
 	_main_buttons_container.visible = true
 
 	# Animate in
@@ -216,6 +226,34 @@ func _build_ui() -> void:
 	var no_btn = _create_button("Cancel", 16, Vector2(140, 44))
 	no_btn.pressed.connect(_on_cancel_abandon)
 	confirm_row.add_child(no_btn)
+
+	# ---- Save and Quit's failed save (hidden by default) ----
+	_save_failed_container = VBoxContainer.new()
+	_save_failed_container.add_theme_constant_override("separation", 14)
+	_save_failed_container.visible = false
+	root_vbox.add_child(_save_failed_container)
+
+	_save_failed_msg = Label.new()
+	_save_failed_msg.text = SAVE_FAILED_LINE
+	_save_failed_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_save_failed_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_save_failed_msg.custom_minimum_size.x = 340
+	_save_failed_msg.add_theme_font_size_override("font_size", 18)
+	_save_failed_msg.add_theme_color_override("font_color", Color(0.9, 0.5, 0.4))
+	_save_failed_container.add_child(_save_failed_msg)
+
+	var failed_row = HBoxContainer.new()
+	failed_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	failed_row.add_theme_constant_override("separation", 20)
+	_save_failed_container.add_child(failed_row)
+
+	var quit_anyway_btn = _create_button("Quit Anyway", 16, Vector2(180, 44))
+	quit_anyway_btn.pressed.connect(_on_quit_anyway)
+	failed_row.add_child(quit_anyway_btn)
+
+	var back_btn = _create_button("Back", 16, Vector2(140, 44))
+	back_btn.pressed.connect(_on_save_failed_back)
+	failed_row.add_child(back_btn)
 
 	# ---- Inline settings container (hidden by default) ----
 	_settings_container = VBoxContainer.new()
@@ -385,11 +423,33 @@ func _on_abandon() -> void:
 
 
 ## Back to the title with the run kept for Continue. On the map the run is saved as it stands; inside a
-## room the save from the step onto its node stands, so Continue opens that room from its start.
+## room the save from the step onto its node stands, so Continue opens that room from its start. A save
+## that fails holds the menu where it is and says so, with the choice to quit anyway or go back.
 func _on_save_and_quit() -> void:
 	AudioManager.play_sfx("button_click")
-	if not RunManager.room_open:
-		RunManager.save_run()
+	if not RunManager.room_open and not RunManager.save_run():
+		_main_buttons_container.visible = false
+		_save_failed_container.visible = true
+		return
+	_leave_to_title()
+
+
+func _on_quit_anyway() -> void:
+	AudioManager.play_sfx("button_click")
+	_leave_to_title()
+
+
+func _on_save_failed_back() -> void:
+	AudioManager.play_sfx("button_click")
+	_hide_save_failed()
+
+
+func _hide_save_failed() -> void:
+	_save_failed_container.visible = false
+	_main_buttons_container.visible = true
+
+
+func _leave_to_title() -> void:
 	RunManager.leave_run()
 	_hide_menu()
 	SceneTransition.change_scene("res://scenes/title/title_screen.tscn")

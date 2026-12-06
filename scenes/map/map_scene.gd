@@ -68,6 +68,12 @@ var _map_x_offset := 0.0  # horizontal centering shift for the node graph
 var _pledge_anim_active := false  # true while a flourish plays: the rewrite or a quest mark
 var _flourish: MapFlourish = null
 var _save_queued := false  # a save of a change made on the map waits for the end of the frame
+var _save_notice: PanelContainer = null  # says a save failed; built the first time one does
+var _save_notice_tween: Tween = null
+
+## Said on the map when the run's save fails. It stays long enough to read and then fades.
+const SAVE_FAILED_LINE := "Your run could not be saved. Closing the game now would lose what you have done since the last save."
+const SAVE_FAILED_HOLD := 6.0
 
 func _ready() -> void:
 	# A map opened before the splash and the title could measure its glyphs (a direct launch, a
@@ -96,11 +102,14 @@ func _ready() -> void:
 	# that room again (below, once the map is built), keeping the save from that step.
 	var reopen := RunManager.resume_room
 	RunManager.resume_room = false
+	var arrival_saved := true
 	if not reopen:
 		RunManager.room_open = false
-		RunManager.save_run()
+		arrival_saved = RunManager.save_run()
 
 	_build_ui()
+	if not arrival_saved:
+		_show_save_failed()
 	_create_map_display()
 	_update_node_states()
 	_update_bottom_bar()
@@ -147,7 +156,53 @@ func _save_soon(_a = null, _b = null, _c = null) -> void:
 func _save_now() -> void:
 	_save_queued = false
 	if not RunManager.room_open:
-		RunManager.save_run()
+		_save_and_report()
+
+
+## Saves the run as it stands on the map, and says so if the save fails.
+func _save_and_report() -> void:
+	if not RunManager.save_run():
+		_show_save_failed()
+
+
+## The notice that a save failed, under the header. A second failure while it shows starts its time
+## again. The step onto a node reports nothing here, since the room opens at once; the save on coming
+## back to the map tries again and reports.
+func _show_save_failed() -> void:
+	if _save_notice == null:
+		_save_notice = PanelContainer.new()
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.12, 0.06, 0.08, 0.95)
+		style.border_color = Color(0.9, 0.4, 0.35)
+		style.set_border_width_all(2)
+		style.set_corner_radius_all(8)
+		style.content_margin_left = 20
+		style.content_margin_right = 20
+		style.content_margin_top = 10
+		style.content_margin_bottom = 10
+		_save_notice.add_theme_stylebox_override("panel", style)
+		_save_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var line := Label.new()
+		line.text = SAVE_FAILED_LINE
+		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.custom_minimum_size.x = 640
+		line.add_theme_font_size_override("font_size", 18)
+		line.add_theme_color_override("font_color", Color(0.95, 0.8, 0.75))
+		_save_notice.add_child(line)
+		_save_notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
+		_save_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_save_notice.offset_top = 170
+		add_child(_save_notice)
+	_save_notice.visible = true
+	_save_notice.modulate.a = 1.0
+	if _save_notice_tween:
+		_save_notice_tween.kill()
+	# Owned by the notice it fades, so the fade ends with the notice whatever frees it first.
+	_save_notice_tween = _save_notice.create_tween()
+	_save_notice_tween.tween_interval(SAVE_FAILED_HOLD)
+	_save_notice_tween.tween_property(_save_notice, "modulate:a", 0.0, 0.6)
+	_save_notice_tween.tween_callback(_save_notice.hide)
 
 
 func _on_title_state_changed_locally(_a = null, _b = null, _c = null) -> void:
@@ -1849,7 +1904,7 @@ func _enter_node(node: MapNode) -> void:
 	if RunManager.pending_skip_node and node.node_type != MapNode.NodeType.BOSS and not way_back:
 		RunManager.pending_skip_node = false
 		info_label.text = "You took the shortcut, skipping ahead."
-		RunManager.save_run()
+		_save_and_report()
 		return
 
 	if node.crossing_to != &"":

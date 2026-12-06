@@ -89,7 +89,7 @@ static func exists() -> bool:
 ## instant between the two, the new one waiting beside it, which the next read takes up). Returns false
 ## if nothing was written. A headless run of the game's tools never writes the player's own save.
 static func write() -> bool:
-	if path == DEFAULT_PATH and DisplayServer.get_name() == "headless":
+	if writes_held():
 		return false
 	var cfg := ConfigFile.new()
 	cfg.set_value(SECTION, "version", VERSION)
@@ -105,6 +105,11 @@ static func write() -> bool:
 		push_warning("RunSave: could not move %s into place" % temp)
 		return false
 	return true
+
+
+## True in a headless run of the game's tools, which never write the player's own save.
+static func writes_held() -> bool:
+	return path == DEFAULT_PATH and DisplayServer.get_name() == "headless"
 
 
 static func erase() -> void:
