@@ -69,6 +69,7 @@ var _pledge_anim_active := false  # true while a flourish plays: the rewrite or 
 var _flourish: MapFlourish = null
 var _save_queued := false  # a save of a change made on the map waits for the end of the frame
 var _save_notice: PanelContainer = null  # says a save failed; built the first time one does
+var _save_notice_reason: Label = null  # why, between the notice's two sentences
 var _save_notice_tween: Tween = null
 
 ## Said on the map when the run's save fails. It stays long enough to read and then fades.
@@ -159,6 +160,17 @@ func _save_now() -> void:
 		_save_and_report()
 
 
+func _notice_line(text: String, font_size: int, colour: Color) -> Label:
+	var line := Label.new()
+	line.text = text
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.custom_minimum_size.x = 640
+	line.add_theme_font_size_override("font_size", font_size)
+	line.add_theme_color_override("font_color", colour)
+	return line
+
+
 ## Saves the run as it stands on the map, and says so if the save fails.
 func _save_and_report() -> void:
 	if not RunManager.save_run():
@@ -182,18 +194,20 @@ func _show_save_failed() -> void:
 		style.content_margin_bottom = 10
 		_save_notice.add_theme_stylebox_override("panel", style)
 		_save_notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var line := Label.new()
-		line.text = SAVE_FAILED_LINE
-		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		line.custom_minimum_size.x = 640
-		line.add_theme_font_size_override("font_size", 18)
-		line.add_theme_color_override("font_color", Color(0.95, 0.8, 0.75))
-		_save_notice.add_child(line)
+		# What happened, then why, then what it means: the reason sits under the first sentence.
+		var lines := VBoxContainer.new()
+		lines.add_theme_constant_override("separation", 4)
+		_save_notice.add_child(lines)
+		var said := SAVE_FAILED_LINE.split(". ", true, 1)
+		lines.add_child(_notice_line(said[0] + ".", 18, Color(0.95, 0.8, 0.75)))
+		_save_notice_reason = _notice_line("", 16, Color(0.8, 0.68, 0.64))
+		lines.add_child(_save_notice_reason)
+		lines.add_child(_notice_line(said[1], 18, Color(0.95, 0.8, 0.75)))
 		_save_notice.set_anchors_preset(Control.PRESET_CENTER_TOP)
 		_save_notice.grow_horizontal = Control.GROW_DIRECTION_BOTH
 		_save_notice.offset_top = 170
 		add_child(_save_notice)
+	_save_notice_reason.text = RunSave.fault_line(RunSave.last_fault)
 	_save_notice.visible = true
 	_save_notice.modulate.a = 1.0
 	if _save_notice_tween:

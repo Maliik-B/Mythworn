@@ -24,6 +24,8 @@ var _confirm_msg: Label
 ## Shown in place of the buttons when Save and Quit's own save fails: quit anyway, or go back.
 var _save_failed_container: VBoxContainer
 var _save_failed_msg: Label
+var _save_failed_reason: Label
+var _save_failed_after: Label
 var _confirm_container: VBoxContainer
 var _settings_container: VBoxContainer
 var _main_buttons_container: VBoxContainer
@@ -233,14 +235,14 @@ func _build_ui() -> void:
 	_save_failed_container.visible = false
 	root_vbox.add_child(_save_failed_container)
 
-	_save_failed_msg = Label.new()
-	_save_failed_msg.text = SAVE_FAILED_LINE
-	_save_failed_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_save_failed_msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_save_failed_msg.custom_minimum_size.x = 340
-	_save_failed_msg.add_theme_font_size_override("font_size", 18)
-	_save_failed_msg.add_theme_color_override("font_color", Color(0.9, 0.5, 0.4))
+	# What happened, then why, then what quitting means: the reason sits under the first sentence.
+	var said := SAVE_FAILED_LINE.split(". ", true, 1)
+	_save_failed_msg = _failed_line(said[0] + ".", 18, Color(0.9, 0.5, 0.4))
 	_save_failed_container.add_child(_save_failed_msg)
+	_save_failed_reason = _failed_line("", 16, Color(0.85, 0.7, 0.62))
+	_save_failed_container.add_child(_save_failed_reason)
+	_save_failed_after = _failed_line(said[1], 18, Color(0.9, 0.5, 0.4))
+	_save_failed_container.add_child(_save_failed_after)
 
 	var failed_row = HBoxContainer.new()
 	failed_row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -428,10 +430,22 @@ func _on_abandon() -> void:
 func _on_save_and_quit() -> void:
 	AudioManager.play_sfx("button_click")
 	if not RunManager.room_open and not RunManager.save_run():
+		_save_failed_reason.text = RunSave.fault_line(RunSave.last_fault)
 		_main_buttons_container.visible = false
 		_save_failed_container.visible = true
 		return
 	_leave_to_title()
+
+
+func _failed_line(text: String, font_size: int, colour: Color) -> Label:
+	var line := Label.new()
+	line.text = text
+	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.custom_minimum_size.x = 340
+	line.add_theme_font_size_override("font_size", font_size)
+	line.add_theme_color_override("font_color", colour)
+	return line
 
 
 func _on_quit_anyway() -> void:

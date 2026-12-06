@@ -6277,6 +6277,7 @@ func _test_run_save() -> void:
 	await _test_title_continue()
 	_test_pause_save_and_quit()
 	await _test_failed_save_reported()
+	_test_save_fault_reasons()
 	RunSave.erase()
 	RunSave.path = RunSave.DEFAULT_PATH
 
@@ -6854,12 +6855,14 @@ func _test_failed_save_reported() -> void:
 	var scene = load("res://scenes/map/map_scene.tscn").instantiate()
 	get_tree().root.add_child(scene)
 	var notice: PanelContainer = scene._save_notice
-	var said := ""
+	var said: Array = []
 	if notice:
 		for lbl in notice.find_children("*", "Label", true, false):
-			said = lbl.text
-	_check("a save that fails on the map is said there, under the header",
-		notice != null and notice.visible and said == scene.SAVE_FAILED_LINE)
+			said.append(lbl.text)
+	_check("a save that fails on the map is said there, under the header, with why between its two sentences",
+		notice != null and notice.visible and said.size() == 3
+		and said[0] + " " + said[2] == scene.SAVE_FAILED_LINE
+		and said[1] == RunSave.fault_line(RunSave.Fault.NO_FOLDER))
 	scene._save_notice.hide()
 	RunManager.add_consumable(ConsumablePool.get_consumable(&"traveller_salve"))
 	await get_tree().process_frame
@@ -6876,6 +6879,9 @@ func _test_failed_save_reported() -> void:
 	_check("Save and Quit whose save fails holds, and says so in the pause menu",
 		RunManager.run_active and PauseMenu._save_failed_container.visible
 		and not PauseMenu._main_buttons_container.visible)
+	_check("the pause menu says why the save failed, between its two sentences",
+		PauseMenu._save_failed_reason.text == RunSave.fault_line(RunSave.Fault.NO_FOLDER)
+		and PauseMenu._save_failed_msg.text + " " + PauseMenu._save_failed_after.text == PauseMenu.SAVE_FAILED_LINE)
 	PauseMenu._on_save_failed_back()
 	_check("Back from a failed save returns to the pause menu's buttons",
 		not PauseMenu._save_failed_container.visible and PauseMenu._main_buttons_container.visible
@@ -6899,3 +6905,41 @@ func _test_failed_save_reported() -> void:
 	_hold_scene_change()
 	_check("Save and Quit whose save succeeds leaves at once",
 		not RunManager.run_active and not PauseMenu._save_failed_container.visible and RunSave.exists())
+
+
+## Why a save failed, told apart by the step that failed and the old save's read-only flag. Each case is
+## made for real on the test's own save file: a missing folder, a folder where the new file goes, the
+## old save held open (Godot's own handle stops its removal, as another program's would), the old save
+## set to read-only, and a drive with less room than the threshold, which the test raises.
+func _test_save_fault_reasons() -> void:
+	var good_path := RunSave.path
+	_run_with_everything()
+	RunSave.path = "user://no_such_folder_r6b/run.cfg"
+	_check("a save into a missing folder fails as a missing folder",
+		not RunSave.write() and RunSave.last_fault == RunSave.Fault.NO_FOLDER)
+	RunSave.path = good_path
+	DirAccess.make_dir_absolute(RunSave.path + ".tmp")
+	_check("a save that cannot write its new file fails as a refused folder",
+		not RunSave.write() and RunSave.last_fault == RunSave.Fault.FOLDER_REFUSED)
+	var threshold := RunSave.low_space_bytes
+	RunSave.low_space_bytes = 1 << 62
+	_check("any failed save on a drive under the threshold is put down to a full drive",
+		not RunSave.write() and RunSave.last_fault == RunSave.Fault.DRIVE_FULL)
+	RunSave.low_space_bytes = threshold
+	DirAccess.remove_absolute(RunSave.path + ".tmp")
+	_check("a save that succeeds leaves no fault", RunSave.write() and RunSave.last_fault == RunSave.Fault.NONE)
+	var held := FileAccess.open(RunSave.path, FileAccess.READ)
+	var held_fails := not RunSave.write() and RunSave.last_fault == RunSave.Fault.OLD_SAVE_HELD
+	held.close()
+	_check("an old save held open fails as held, and the save is whole again once it is let go",
+		held_fails and RunSave.write() and RunSave.read()["status"] == RunSave.Status.OK)
+	FileAccess.set_read_only_attribute(RunSave.path, true)
+	var read_only_fails := not RunSave.write() and RunSave.last_fault == RunSave.Fault.READ_ONLY
+	FileAccess.set_read_only_attribute(RunSave.path, false)
+	_check("an old save set to read-only fails as read-only", read_only_fails)
+	var lines := {}
+	for fault in RunSave.Fault.values():
+		if fault != RunSave.Fault.NONE:
+			lines[RunSave.fault_line(fault)] = true
+	_check("each reason has its own line", lines.size() == RunSave.Fault.size() - 1)
+	RunSave.erase()

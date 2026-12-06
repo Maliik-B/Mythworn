@@ -21,6 +21,18 @@ enum Status { NONE, OK, CORRUPT, OTHER_VERSION }
 ## Where the save lives. The roster test points it at a file of its own.
 static var path := DEFAULT_PATH
 
+## Why a write can fail, as far as the engine can tell. Godot gives one error for a folder it may not
+## write in, a file another program holds and a file set to read-only, so the step that failed and the
+## file's read-only flag are what tell them apart; a held file and one whose folder forbids deleting it
+## stay one case.
+enum Fault { NONE, DRIVE_FULL, NO_FOLDER, FOLDER_REFUSED, OLD_SAVE_HELD, READ_ONLY, UNKNOWN }
+
+## Why the last write failed, or NONE.
+static var last_fault := Fault.NONE
+## Under this much room left on the save's drive, a failed write is put down to a full drive. A var
+## so the roster test can raise it and see the full-drive reason without filling a drive.
+static var low_space_bytes := 1048576
+
 ## Every top-level field of a saved run and the type it must have. A float field also takes an int.
 const FIELDS := {
 	"character": TYPE_STRING,
@@ -89,22 +101,57 @@ static func exists() -> bool:
 ## instant between the two, the new one waiting beside it, which the next read takes up). Returns false
 ## if nothing was written. A headless run of the game's tools never writes the player's own save.
 static func write() -> bool:
+	last_fault = Fault.NONE
 	if writes_held():
 		return false
 	var cfg := ConfigFile.new()
 	cfg.set_value(SECTION, "version", VERSION)
 	cfg.set_value(SECTION, "run", RunManager.save_state())
 	var temp := path + ".tmp"
-	if cfg.save(temp) != OK:
-		push_warning("RunSave: could not write %s" % temp)
-		return false
+	var err := cfg.save(temp)
+	if err != OK:
+		return _failed(Fault.NO_FOLDER if err == ERR_FILE_NOT_FOUND else Fault.FOLDER_REFUSED,
+			"could not write %s (%s)" % [temp, error_string(err)])
+	# Read the new file back before it replaces the old one: a write cut short by a full drive can
+	# still report success, and a short file must never take a whole save's place.
+	var check := ConfigFile.new()
+	if check.load(temp) != OK or check.get_value(SECTION, "version", -1) != VERSION:
+		DirAccess.remove_absolute(temp)
+		return _failed(Fault.UNKNOWN, "%s did not read back whole" % temp)
 	if FileAccess.file_exists(path) and DirAccess.remove_absolute(path) != OK:
-		push_warning("RunSave: could not replace %s" % path)
-		return false
+		var fault := Fault.READ_ONLY if FileAccess.get_read_only_attribute(path) else Fault.OLD_SAVE_HELD
+		return _failed(fault, "could not replace %s" % path)
 	if DirAccess.rename_absolute(temp, path) != OK:
-		push_warning("RunSave: could not move %s into place" % temp)
-		return false
+		return _failed(Fault.UNKNOWN, "could not move %s into place" % temp)
 	return true
+
+
+## Records why a write failed and says so in the log. Worked out only after a write has failed, so it
+## costs nothing while saves succeed. A drive with almost no room left is the reason whatever step
+## failed, since a full drive can make any of them fail.
+static func _failed(fault: Fault, what: String) -> bool:
+	var dir := DirAccess.open(path.get_base_dir())
+	if dir and dir.get_space_left() < low_space_bytes:
+		fault = Fault.DRIVE_FULL
+	last_fault = fault
+	push_warning("RunSave: %s" % what)
+	return false
+
+
+## The sentence that says why the last write failed, for under the line that says it did.
+static func fault_line(fault: Fault) -> String:
+	match fault:
+		Fault.DRIVE_FULL:
+			return "The drive your runs are saved on is full."
+		Fault.NO_FOLDER:
+			return "The folder your runs are saved in could not be found."
+		Fault.FOLDER_REFUSED:
+			return "The game was not allowed to write in the folder your runs are saved in. Security software or the folder's permissions can do this."
+		Fault.OLD_SAVE_HELD:
+			return "Your last save could not be replaced. Another program may have it open."
+		Fault.READ_ONLY:
+			return "Your last save is set to read-only, so it could not be replaced."
+	return "The game could not tell why."
 
 
 ## True in a headless run of the game's tools, which never write the player's own save.
