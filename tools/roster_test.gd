@@ -5325,9 +5325,9 @@ func _test_restage_holds() -> void:
 	_check("a flinch does not cut into the fall", anim["state"] == "fall")
 	var chips: Control = scene.enemy_nodes[boss].get_child(0).get_node("Place/Statuses")
 	var hide_by := Time.get_ticks_msec() + WAIT_CAP_MSEC
-	while chips.visible and Time.get_ticks_msec() < hide_by:
+	while chips.visible and eng.is_held() and Time.get_ticks_msec() < hide_by:
 		await get_tree().process_frame
-	_check("his statuses leave with his name while he is down", not chips.visible)
+	_check("his statuses leave with his name while he is down", not chips.visible and eng.is_held())
 	var seen := {}
 	Engine.time_scale = 4.0
 	var until := Time.get_ticks_msec() + WAIT_CAP_MSEC
