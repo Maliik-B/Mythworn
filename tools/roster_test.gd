@@ -84,6 +84,7 @@ func _ready() -> void:
 	await _test_frozen_skips()
 	await _test_chilled_freeze()
 	await _test_combat_lost_once()
+	await _test_combat_won_once()
 	await _test_enemy_died_once()
 	_test_draw_sound_spacing()
 	_test_card_number_counts_flat_bonuses()
@@ -2675,6 +2676,64 @@ func _test_combat_lost_once() -> void:
 	seng.free()
 
 	Events.combat_lost.disconnect(_count_loss)
+
+
+var _wins_seen := 0
+
+
+func _count_win() -> void:
+	_wins_seen += 1
+
+
+## The win is guarded as the loss is: check_battle_end runs after every card and every enemy turn,
+## so a fight whose last enemy has died and which is then checked again must say combat_won once and
+## pay its combat-end relics once. The Brass of Sir Aldric pays 15 gold and heals 6 at a fight's end.
+func _test_combat_won_once() -> void:
+	var saved_relics := RunManager.relics.duplicate()
+	var saved_gold := RunManager.gold
+	var saved_hp := RunManager.current_hp
+	var saved_max := RunManager.max_hp
+	Events.combat_won.connect(_count_win)
+	var brass := RelicPool.get_relic_by_name("The Brass of Sir Aldric")
+	_check("the Brass of Sir Aldric pays at a fight's end", brass != null
+		and brass.trigger == RelicData.RelicTrigger.ON_COMBAT_END)
+	if brass == null:
+		Events.combat_won.disconnect(_count_win)
+		return
+	RunManager.relics = [brass]
+	RunManager.max_hp = 50
+	RunManager.current_hp = 30
+	RunManager.gold = 100
+	_wins_seen = 0
+
+	var eng := CombatEngine.new()
+	add_child(eng)
+	eng.start_combat([], 30, 50, [_dummy_attacker()])
+	eng.enemies[0].stats.current_hp = 0
+	eng.check_battle_end()
+	eng.check_battle_end()
+	eng.check_battle_end()
+	_check("a won fight checked again emits combat_won once",
+		eng.phase == CombatEngine.Phase.BATTLE_WON and _wins_seen == 1)
+	_check("a won fight checked again pays its combat-end relics once",
+		RunManager.gold == 115 and RunManager.current_hp == 36)
+
+	# The same engine fighting again announces its own win, so the guard is per fight.
+	RunManager.current_hp = 30
+	RunManager.gold = 100
+	eng.start_combat([], 30, 50, [_dummy_attacker()])
+	eng.enemies[0].stats.current_hp = 0
+	eng.check_battle_end()
+	eng.check_battle_end()
+	_check("a second fight on the same engine announces its own win once",
+		_wins_seen == 2 and RunManager.gold == 115 and RunManager.current_hp == 36)
+	eng.free()
+
+	Events.combat_won.disconnect(_count_win)
+	RunManager.relics = saved_relics
+	RunManager.gold = saved_gold
+	RunManager.current_hp = saved_hp
+	RunManager.max_hp = saved_max
 
 
 var _deaths_seen := 0

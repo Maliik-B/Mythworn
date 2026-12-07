@@ -92,6 +92,11 @@ var _blade_oil_pending: int = 0
 ## ending the run, so it is said once.
 var _loss_announced: bool = false
 
+## True once this fight's win has been announced, for the same reason as the loss: the end-of-fight
+## check runs after every card, so a win seen again must not pay the combat-end relics or the Be the
+## King score twice, or send the screen on to the reward twice.
+var _win_announced: bool = false
+
 ## The enemies whose death this fight has announced. A poison tick that kills is seen by the damage
 ## handler and again by the enemy turn, and the screen, the sound and The Merciful all answer
 ## enemy_died, so each enemy is announced once (see _announce_death).
@@ -176,6 +181,7 @@ func start_combat(deck: Array[CardData], player_hp: int, player_max_hp: int,
 	turn_number = 0
 	live = self
 	_loss_announced = false
+	_win_announced = false
 	_deaths_announced.clear()
 	# Blooded Edge: prime the first-attack bonus from the relic's tunable value (0 if unheld).
 	var blooded := RunManager.get_relic("Blooded Edge")
@@ -1272,6 +1278,9 @@ func check_battle_end() -> void:
 
 	if all_dead:
 		phase = Phase.BATTLE_WON
+		if _win_announced:
+			return
+		_win_announced = true
 		_disconnect_whiplash()
 		_disconnect_mercy()
 		# Resolve BTK BEFORE emitting combat_won so RunManager.last_btk_score
