@@ -91,6 +91,7 @@ func _ready() -> void:
 	await _test_combat_won_once()
 	await _test_enemy_died_once()
 	_test_draw_sound_spacing()
+	await _test_relic_chime()
 	_test_card_number_counts_flat_bonuses()
 	_test_inner_fire_copies_itself()
 	_test_combat_retains_nothing()
@@ -2785,6 +2786,29 @@ func _test_draw_sound_spacing() -> void:
 	AudioManager._on_card_drawn(null)
 	AudioManager._on_enemy_died(null)
 	_check("with audio off a draw or a death schedules nothing", AudioManager._last_draw_slot == -10.0)
+
+
+## Two relics acquired in one frame, the liaison gifts a first play starts with, chime once, and
+## relics a frame apart chime each. The chime is 6 dB under the file's own level. The count is kept
+## whether or not audio is on, so the check runs with the sound off like the rest.
+func _test_relic_chime() -> void:
+	var relic := RelicPool.get_relic_by_name("Neve's Kit")
+	AudioManager._last_relic_chime_frame = -1
+	AudioManager.relic_chimes_asked = 0
+	await get_tree().process_frame
+	Events.relic_acquired.emit(relic)
+	Events.relic_acquired.emit(relic)
+	_check("two relics acquired in one frame ask for one chime", AudioManager.relic_chimes_asked == 1)
+	await get_tree().process_frame
+	Events.relic_acquired.emit(relic)
+	_check("a relic a frame later asks for another", AudioManager.relic_chimes_asked == 2)
+	await get_tree().process_frame
+	Events.relic_acquired.emit(relic)
+	await get_tree().process_frame
+	Events.relic_acquired.emit(relic)
+	_check("relics in different frames ask for a chime each", AudioManager.relic_chimes_asked == 4)
+	_check("the chime asks for 6 dB under the file's level",
+		AudioManager.last_relic_chime_db == -6.0 and AudioManager.RELIC_CHIME_DB == -6.0)
 
 
 func _test_enemy_died_once() -> void:

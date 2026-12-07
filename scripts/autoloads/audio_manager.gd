@@ -198,6 +198,15 @@ func play_sfx_after(delay: float, sound_name: String, volume_db: float = 0.0) ->
 ## most MAX_DRAWS_PER_BURST so a large draw does not trail on.
 const DRAW_SPACING := 0.08
 const MAX_DRAWS_PER_BURST := 6
+
+## The relic chime's level: the loudest of the effects, lowered by ear.
+const RELIC_CHIME_DB := -6.0
+## The process frame the chime last played in, so relics acquired in one frame (the two liaison gifts
+## a first play starts with) chime once. The two below are for the roster test: how many chimes were
+## asked for, and the level of the last, counted whether or not audio is on.
+var _last_relic_chime_frame := -1
+var relic_chimes_asked := 0
+var last_relic_chime_db := 0.0
 ## The enemy_die sound follows the blow that killed, instead of landing on it.
 const DEATH_DELAY := 0.15
 ## The card_exhaust sound follows the card_play of the card it burns, which fires in the same
@@ -384,4 +393,10 @@ func _on_passion_tier_changed(_old_tier: int, _new_tier: int) -> void:
 	play_sfx("tier_change")
 
 func _on_relic_acquired(_relic: RelicData) -> void:
-	play_sfx("relic_acquire")
+	var frame := Engine.get_process_frames()
+	if frame == _last_relic_chime_frame:
+		return
+	_last_relic_chime_frame = frame
+	relic_chimes_asked += 1
+	last_relic_chime_db = RELIC_CHIME_DB
+	play_sfx("relic_acquire", RELIC_CHIME_DB)
