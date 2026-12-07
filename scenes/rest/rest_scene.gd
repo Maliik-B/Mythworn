@@ -451,6 +451,7 @@ func _show_done() -> void:
 
 
 func _on_leave() -> void:
+	AudioManager.play_sfx("button_click")
 	SceneTransition.change_scene("res://scenes/map/map_scene.tscn")
 
 
