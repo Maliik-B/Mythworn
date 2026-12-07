@@ -103,6 +103,7 @@ func _ready() -> void:
 	await _test_map_key()
 	await _test_crossing_stage()
 	await _test_event_page()
+	await _test_master_of_game_peek()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	await _test_run_save()
@@ -5395,6 +5396,88 @@ func _test_crossing_stage() -> void:
 	scene.queue_free()
 	await get_tree().process_frame
 	RunManager.current_map = null
+
+
+## The Master of Game's choices show what they would bring. Hovering (or focusing) a companion's choice
+## draws that companion's deck as card faces at the foot of the page, exactly the cards the fight would
+## deal, and leaving the choice takes them away. A choice that is not affordable still shows them, the
+## "Leave them" choice shows nothing, and a look draws from no random stream.
+func _test_master_of_game_peek() -> void:
+	print("-- Master of Game: the companions' cards on hover --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 515151)
+	RunManager.gold = 300
+	RunManager.pending_special_event = &"master_of_game"
+	var scene: Control = load("res://scenes/event/event_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	var faces := func() -> Array:
+		return [] if scene._peek_row == null else scene._peek_row.get_children()
+	var names_of := func(row: Array) -> Array:
+		var out: Array = []
+		for face in row:
+			var title: RichTextLabel = face.find_children("*", "RichTextLabel", true, false)[0]
+			out.append(title.get_parsed_text())
+		return out
+	_check("before any look the page shows no companion cards", faces.call().is_empty())
+	var streams_before := RngManager.get_save_state()
+	var shown_all := true
+	var cleared_all := true
+	var button_of: Dictionary = {}
+	for i in scene.event.choices.size():
+		var choice: EventData.EventChoice = scene.event.choices[i]
+		if choice.grants_pet != &"":
+			button_of[choice.grants_pet] = scene.choice_container.get_child(i)
+	for id in PetPool.all_ids():
+		var btn: Button = button_of[id]
+		btn.mouse_entered.emit()
+		var deck := PetPool.build_cards(id)
+		var expected: Array = []
+		for card in deck:
+			expected.append(card.card_name)
+		var row: Array = faces.call()
+		var ok: bool = row.size() == deck.size() and names_of.call(row) == expected
+		_check("hovering the %s shows exactly its %d cards, %s" % [id, deck.size(), ", ".join(expected)], ok)
+		btn.mouse_exited.emit()
+		_check("leaving the %s clears them" % id, faces.call().is_empty())
+	_check("a look at every companion's cards draws from no random stream",
+		RngManager.get_save_state() == streams_before)
+
+	var hawk_btn: Button = button_of[&"hawk"]
+	var ferret_btn: Button = button_of[&"ferret"]
+	hawk_btn.mouse_entered.emit()
+	ferret_btn.mouse_exited.emit()
+	hawk_btn.mouse_exited.emit()
+	ferret_btn.mouse_entered.emit()
+	_check("moving from one choice to the next leaves only the second one's cards",
+		names_of.call(faces.call()) == PetPool.build_cards(&"ferret").map(func(c): return c.card_name))
+	ferret_btn.mouse_exited.emit()
+	hawk_btn.focus_entered.emit()
+	_check("focus on a companion's choice shows its cards, as the pointer does",
+		names_of.call(faces.call()) == PetPool.build_cards(&"hawk").map(func(c): return c.card_name))
+	hawk_btn.focus_exited.emit()
+	_check("and focus leaving clears them", faces.call().is_empty())
+
+	var leave_btn: Button = scene.choice_container.get_child(scene.event.choices.size() - 1)
+	leave_btn.mouse_entered.emit()
+	_check("hovering \"Leave them\" shows nothing", faces.call().is_empty())
+	leave_btn.mouse_exited.emit()
+	scene.queue_free()
+	await get_tree().process_frame
+
+	# Too poor to buy: the choice is shut, but its cards can still be read.
+	RunManager.gold = 10
+	RunManager.pending_special_event = &"master_of_game"
+	var poor: Control = load("res://scenes/event/event_scene.tscn").instantiate()
+	get_tree().root.add_child(poor)
+	await get_tree().process_frame
+	var poor_btn: Button = poor.choice_container.get_child(0)
+	poor_btn.mouse_entered.emit()
+	_check("a choice that cannot be afforded is shut, and still shows its cards",
+		poor_btn.disabled and poor._peek_row.get_child_count() == PetPool.build_cards(&"hound").size())
+	poor_btn.mouse_exited.emit()
+	poor.queue_free()
+	await get_tree().process_frame
+	RunManager.gold = 100
 
 
 ## R9: an event's page keeps its story. The opening stays when a choice is taken, the choice stays as a

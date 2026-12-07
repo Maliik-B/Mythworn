@@ -26,6 +26,11 @@ var _story_open := false  # false while the page is first laid out, so its openi
 ## Whether the consumable the last choice offered went into the pack. False when the player
 ## met a full pack and left the new thing behind. Read by the effect summary.
 var _consumable_taken := true
+## The deck of the companion a choice would take, drawn full size along the foot of the page while the
+## pointer (or focus) is on that choice. Built fresh on each look and freed when it goes.
+const PEEK_GAP := 24.0
+const PEEK_FOOT := 50.0  # the page's own bottom margin
+var _peek_row: HBoxContainer
 ## The capture rig sets this: a staged hold plays itself instead of waiting for a player.
 var set_piece_camera_holds := false
 
@@ -958,11 +963,49 @@ func _make_choice_button(choice: EventData.EventChoice, index: int) -> Button:
 	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 
 	btn.pressed.connect(_on_choice_selected.bind(index))
+	if choice.grants_pet != &"":
+		btn.mouse_entered.connect(_peek_pet_deck.bind(choice.grants_pet))
+		btn.focus_entered.connect(_peek_pet_deck.bind(choice.grants_pet))
+		btn.mouse_exited.connect(_clear_pet_deck)
+		btn.focus_exited.connect(_clear_pet_deck)
 	return btn
+
+
+## Shows the cards a companion brings, so the choice that takes it is made knowing them. They sit in
+## the empty foot of the page, under the choices, and take no part in what the pointer does.
+func _peek_pet_deck(pet_id: StringName) -> void:
+	_clear_pet_deck()
+	if _peek_row == null:
+		_peek_row = HBoxContainer.new()
+		_peek_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_peek_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		_peek_row.add_theme_constant_override("separation", int(PEEK_GAP))
+		_peek_row.anchor_left = 0.0
+		_peek_row.anchor_right = 1.0
+		_peek_row.anchor_top = 1.0
+		_peek_row.anchor_bottom = 1.0
+		_peek_row.offset_left = 80.0
+		_peek_row.offset_right = -80.0
+		_peek_row.offset_bottom = -PEEK_FOOT
+		_peek_row.offset_top = -PEEK_FOOT - CardFace.SIZE.y
+		add_child(_peek_row)
+	for card in PetPool.build_cards(pet_id):
+		var face := CardFace.build(card, null, CardSigil.build(card))
+		_ignore_mouse_recursive(face)
+		_peek_row.add_child(face)
+
+
+func _clear_pet_deck() -> void:
+	if _peek_row == null:
+		return
+	for face in _peek_row.get_children():
+		_peek_row.remove_child(face)
+		face.queue_free()
 
 
 func _on_choice_selected(index: int) -> void:
 	AudioManager.play_sfx("button_click")
+	_clear_pet_deck()
 	var choice = event.choices[index]
 
 	# A choice can launch a scripted fight instead of resolving in-scene (the
