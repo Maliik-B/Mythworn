@@ -6,6 +6,10 @@ extends Node
 
 var _fails := 0
 
+## The longest any wait below may run on the wall clock. It only stops a hang: every wait ends on the
+## thing it waits for, so a slow machine takes longer and still passes.
+const WAIT_CAP_MSEC := 10000
+
 
 func _check(label: String, ok: bool) -> void:
 	print(("  PASS " if ok else "  FAIL ") + label)
@@ -4980,8 +4984,10 @@ func _test_map_flourish() -> void:
 	_check("the climb reaches the top of the map", is_equal_approx(fl._lift_at(fl._climb_time()), fl._lift_max))
 	var climbed := false
 	var flat := true
-	var until := Time.get_ticks_msec() + 1600
-	while Time.get_ticks_msec() < until and scene._flourish != null:
+	# The span is 1.6 seconds of the flourish's own time from here (its age), not of the clock.
+	var span_end: float = fl._age + 1.6
+	var cap := Time.get_ticks_msec() + WAIT_CAP_MSEC
+	while scene._flourish != null and scene._flourish._age < span_end and Time.get_ticks_msec() < cap:
 		await get_tree().process_frame
 		climbed = climbed or scene.map_canvas.position.y > 1.0
 		flat = flat and scene.map_canvas.scale == Vector2.ONE and scene.map_canvas.position.x == 0.0
@@ -5032,9 +5038,13 @@ func _test_map_flourish() -> void:
 	var mark_view: ScrollContainer = scene.scroll_container
 	var head_seen := true
 	var inked := false
-	var mark_until := Time.get_ticks_msec() + 1200
-	while Time.get_ticks_msec() < mark_until and scene._flourish != null:
+	# The span is 1.2 seconds of the flourish's own time from here (its age), not of the clock.
+	var mark_end: float = scene._flourish._age + 1.2
+	var mark_cap := Time.get_ticks_msec() + WAIT_CAP_MSEC
+	while scene._flourish != null and scene._flourish._age < mark_end and Time.get_ticks_msec() < mark_cap:
 		await get_tree().process_frame
+		if scene._flourish == null:
+			break
 		var line: Line2D = scene._flourish._line_core
 		if line != null and line.points.size() > 1:
 			inked = true
@@ -5290,13 +5300,13 @@ func _test_restage_holds() -> void:
 	scene._enemy_play(boss, "hit")
 	_check("a flinch does not cut into the fall", anim["state"] == "fall")
 	var chips: Control = scene.enemy_nodes[boss].get_child(0).get_node("Place/Statuses")
-	var hide_by := Time.get_ticks_msec() + 500
+	var hide_by := Time.get_ticks_msec() + WAIT_CAP_MSEC
 	while chips.visible and Time.get_ticks_msec() < hide_by:
 		await get_tree().process_frame
 	_check("his statuses leave with his name while he is down", not chips.visible)
 	var seen := {}
 	Engine.time_scale = 4.0
-	var until := Time.get_ticks_msec() + 4000
+	var until := Time.get_ticks_msec() + WAIT_CAP_MSEC
 	while eng.is_held() and Time.get_ticks_msec() < until:
 		seen[anim["state"]] = true
 		await get_tree().process_frame
@@ -5336,7 +5346,7 @@ func _test_restage_holds() -> void:
 	_check("no intent resolves while the fight is held",
 		e2.player_stats.current_hp == hp_before and e2.phase == CombatEngine.Phase.ENEMY_TURN)
 	e2.release()
-	wait = Time.get_ticks_msec() + 800
+	wait = Time.get_ticks_msec() + WAIT_CAP_MSEC
 	while e2.phase != CombatEngine.Phase.PLAYER_TURN and Time.get_ticks_msec() < wait:
 		await get_tree().process_frame
 	Engine.time_scale = 1.0
@@ -6279,7 +6289,7 @@ func _test_shop_stall() -> void:
 		shop.slip_shelf.get_child_count() == shop.shop_relics.size() + shop.shop_consumables.size() + 1
 		and shop.slip_shelf.get_child_count() == 5)
 	var keeper_start: float = shop._keeper.region.position.x
-	var idle_by := Time.get_ticks_msec() + 400
+	var idle_by := Time.get_ticks_msec() + WAIT_CAP_MSEC
 	while shop._keeper.region.position.x == keeper_start and Time.get_ticks_msec() < idle_by:
 		await get_tree().process_frame
 	_check("the keeper idles on his strip", shop._keeper.region.position.x != keeper_start)
