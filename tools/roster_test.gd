@@ -1733,6 +1733,35 @@ func _test_title_split() -> void:
 	# A widened reward really does offer the extra card rather than silently capping at 3.
 	var wide := CardPool.get_reward_choices(RngManager.loot_rng, 4)
 	_check("a widened card reward offers 4 distinct cards", wide.size() == 4)
+	# The Emo Hybrid has school pools, where the count used to be ignored: at every tier a
+	# wider reward keeps the split's three exactly and adds a distinct fourth, and a plain one
+	# is still three.
+	var kept_character = RunManager.current_character
+	var kept_passion = RunManager.passion
+	RunManager.current_character = CharacterPool.build_emo_hybrid()
+	RunManager.passion = PassionState.new()
+	for tier_value in [60, 30, 0, -30, -60]:
+		RunManager.passion.current_value = tier_value
+		var tier_label := PassionState.tier_name(RunManager.get_passion_tier())
+		var plain3 := CardPool.get_reward_choices(_seeded(4100 + tier_value), 3)
+		var wide4 := CardPool.get_reward_choices(_seeded(4100 + tier_value), 4)
+		var wide_names := {}
+		for wc in wide4:
+			wide_names[wc.card_name] = true
+		var plain_names := {}
+		for pc in plain3:
+			plain_names[pc.card_name] = true
+		var same_three := plain3.size() == 3 and wide4.size() == 4
+		if same_three:
+			for i in 3:
+				if plain3[i].card_name != wide4[i].card_name:
+					same_three = false
+		_check("at %s a widened reward is the plain three plus a distinct fourth" % tier_label,
+			same_three and wide_names.size() == 4)
+		_check("at %s a reward with no bonus is three distinct cards" % tier_label,
+			plain3.size() == 3 and plain_names.size() == 3)
+	RunManager.current_character = kept_character
+	RunManager.passion = kept_passion
 	RunManager.active_title_slots = saved_slots
 	if not had_grace:
 		RunManager.earned_title_ids.erase(&"the_gracious")

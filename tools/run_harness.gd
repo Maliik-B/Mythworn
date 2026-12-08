@@ -532,7 +532,7 @@ func _shop_action() -> int:
 			RunManager.gold -= item.price
 			spent += item.price
 			RunManager.add_consumable(item)
-	var wares := CardPool.get_reward_choices(RngManager.loot_rng, 5)
+	var wares := CardPool.get_reward_choices(RngManager.loot_rng, 3)
 	wares.sort_custom(func(a, b): return _card_score(a) > _card_score(b))
 	var bought := 0
 	for w in wares:

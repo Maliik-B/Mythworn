@@ -131,7 +131,7 @@ static func _picked_names(picked: Array[CardData]) -> PackedStringArray:
 
 
 static func _get_tier_reward_choices(rng: RandomNumberGenerator,
-		character: CharacterData, tier: int, _count: int) -> Array[CardData]:
+		character: CharacterData, tier: int, count: int) -> Array[CardData]:
 	var split = _get_tier_split(tier)
 	var primary_needed: int = split[0]
 	var secondary_needed: int = split[1]
@@ -166,6 +166,21 @@ static func _get_tier_reward_choices(rng: RandomNumberGenerator,
 				filtered.append(card)
 		var generic_picks = _pick_from_pool(filtered, rng, generic_needed)
 		picked.append_array(generic_picks)
+
+	# A reward wider than the split (The Gracious) draws its extra cards after the split, so
+	# the split's cards and the rng state they leave are the same as for a plain reward. Each
+	# extra comes from everything the character can be offered, not from a tier's share.
+	var extra: int = count - int(split[0]) - int(split[1]) - int(split[2])
+	if extra > 0:
+		var space: Array[CardData] = _build_character_pool(character.primary_cards)
+		space.append_array(_build_character_pool(character.secondary_cards))
+		space.append_array(_build_generic_pool())
+		var taken := _picked_names(picked)
+		var open: Array[CardData] = []
+		for card in space:
+			if card.card_name not in taken:
+				open.append(card)
+		picked.append_array(_pick_from_pool(open, rng, extra))
 
 	return picked
 

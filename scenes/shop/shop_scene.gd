@@ -7,7 +7,7 @@ extends Control
 ## keeps its place on the shelf when another is bought, and a bought one leaves its gap.
 
 const CARD_REMOVE_COST := 50
-const CARD_COUNT := 5
+const CARD_COUNT := 3
 const RELIC_COUNT := 2
 const CONSUMABLE_COUNT := 2
 ## Stacking cap for shop discounts from titles + future relics.
