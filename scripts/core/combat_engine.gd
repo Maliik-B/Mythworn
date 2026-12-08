@@ -276,8 +276,7 @@ func _on_passion_tier_changed_whiplash(_old_tier: int, _new_tier: int) -> void:
 	if not player_stats.has_power(Powers.WHIPLASH):
 		return
 	var n := Powers.WHIPLASH_DRAW * player_stats.get_power_stacks(Powers.WHIPLASH)
-	for card in piles.draw_cards(n):
-		Events.card_drawn.emit(card)
+	draw_cards(n)
 
 
 ## The Sword's Bearer's bonus for the current turn. Flat at a degraded tier; at full tier it
@@ -429,6 +428,8 @@ func start_player_turn() -> void:
 	for card in drawn:
 		Events.card_drawn.emit(card)
 	_pet_arrival()
+	if drawn.size() < HAND_SIZE and piles.hand_full() and piles.has_drawable():
+		_note_hand_full()
 
 	phase = Phase.PLAYER_TURN
 	Events.player_turn_started.emit()
@@ -448,6 +449,7 @@ func _pet_arrival() -> void:
 	# arrive on a later turn (it never enters the deck's piles, so there is no discard to send
 	# it to). This is the one place the Trick meets the hand limit.
 	if piles.hand_full():
+		_note_hand_full("%s keeps its card for later" % pet.display_name)
 		return
 	if _pet_deck.is_empty():
 		_pet_deck = PetPool.build_cards(pet.id)
@@ -791,6 +793,7 @@ func play_card(card: CardData, target: CombatantStats) -> bool:
 		if piles.hand_full():
 			piles.discard_pile.append(card)
 			Events.card_discarded.emit(card)
+			_note_hand_full("%s goes to your discard pile" % card.card_name)
 		else:
 			piles.hand.append(card)
 			Events.card_drawn.emit(card)
@@ -969,6 +972,23 @@ func draw_cards(count: int) -> void:
 	var drawn = piles.draw_cards(count)
 	for card in drawn:
 		Events.card_drawn.emit(card)
+	if drawn.size() < count and piles.hand_full() and piles.has_drawable():
+		_note_hand_full()
+
+
+## The number of cards a hand holds, in words for the notes: five to twelve are spelled out, any
+## other limit falls back to digits.
+static func hand_limit_word(limit: int) -> String:
+	var words := {5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten",
+		11: "eleven", 12: "twelve"}
+	return words.get(limit, str(limit))
+
+
+## One combat note for a full hand. With no tail it says a draw stopped; with one it says what became
+## of the card ("X goes to your discard pile"). Each effect that meets a full hand calls this once.
+func _note_hand_full(tail: String = "") -> void:
+	var line := "You can hold only %s cards" % hand_limit_word(PileManager.HAND_LIMIT)
+	Events.combat_note.emit(line + ("." if tail == "" else ", so %s." % tail))
 
 
 ## Returns up to `count` random cards from the exhaust pile back to the hand.
@@ -979,6 +999,7 @@ func recall_from_exhaust(count: int) -> void:
 		return
 	var available = piles.exhaust_pile.size()
 	var n = mini(count, available)
+	var noted := false
 	for i in n:
 		var idx = RngManager.deck_rng.randi_range(0, piles.exhaust_pile.size() - 1)
 		var card: CardData = piles.exhaust_pile[idx]
@@ -986,6 +1007,9 @@ func recall_from_exhaust(count: int) -> void:
 		if piles.hand_full():
 			piles.discard_pile.append(card)
 			Events.card_discarded.emit(card)
+			if not noted:  # one note for the whole recall, naming the first card sent away
+				noted = true
+				_note_hand_full("%s goes to your discard pile" % card.card_name)
 		else:
 			piles.hand.append(card)
 			Events.card_drawn.emit(card)
@@ -999,7 +1023,9 @@ func recall_from_discard(count: int) -> void:
 	var n: int = mini(count, piles.discard_pile.size())
 	for i in n:
 		if piles.hand_full():
-			break  # the cards are already in the discard: nothing moves, and no rng is drawn
+			# The cards are already in the discard: nothing moves, and no rng is drawn.
+			_note_hand_full()
+			break
 		var idx: int = RngManager.deck_rng.randi_range(0, piles.discard_pile.size() - 1)
 		var card: CardData = piles.discard_pile[idx]
 		piles.discard_pile.remove_at(idx)

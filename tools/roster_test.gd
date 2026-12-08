@@ -59,6 +59,7 @@ func _ready() -> void:
 	await _test_one_card_look()
 	_test_pets()
 	_test_hand_limit()
+	_test_hand_limit_notes()
 	_test_rest_heal()
 	_test_energy_refill()
 	_test_master_of_game()
@@ -7500,3 +7501,88 @@ func _test_energy_refill() -> void:
 	eng.free()
 	RunManager.current_character = kept_character
 	RunManager.passion = kept_passion
+
+
+## The notes a full hand gives, one per effect and word for word: a stopped draw, a card sent to the
+## discard, and a companion's card that waits.
+func _test_hand_limit_notes() -> void:
+	var limit: int = PileManager.HAND_LIMIT
+	var word: String = CombatEngine.hand_limit_word(limit)
+	var base := "You can hold only %s cards" % word
+	var fill := func(n: int, tag: String) -> Array[CardData]:
+		var cards: Array[CardData] = []
+		for i in n:
+			cards.append(_neutral_attack("%s%d" % [tag, i], 1, 1))
+		return cards
+	var notes: Array = []
+	var grab := func(text: String) -> void:
+		notes.append(text)
+	Events.combat_note.connect(grab)
+	RunManager.set_pet(&"")
+	var eng := _consumable_engine()
+	notes.clear()
+
+	_check("the limit is spelled out as a word, with digits past twelve",
+		CombatEngine.hand_limit_word(5) == "five" and CombatEngine.hand_limit_word(7) == "seven"
+		and CombatEngine.hand_limit_word(12) == "twelve" and CombatEngine.hand_limit_word(13) == "13")
+	eng.piles.hand.clear()
+	eng.piles.draw_pile.assign(fill.call(8, "D"))
+	eng.draw_cards(3)
+	_check("a draw that lands in the hand gives no note", notes.is_empty())
+	eng.piles.hand.assign(fill.call(limit - 1, "H"))
+	eng.draw_cards(3)
+	_check("a draw that stops at the limit gives one note: " + base + ".",
+		notes == [base + "."])
+
+	var echo := _neutral_attack("Echo", 0, 1)
+	var echo_draw := DrawEffect.new()
+	echo_draw.value = 3
+	echo.effects.append(echo_draw)
+	eng.piles.hand.assign(fill.call(limit - 1, "E"))
+	eng.piles.hand.append(echo)
+	eng.piles.draw_pile.assign(fill.call(8, "D"))
+	notes.clear()
+	eng._unfading_pending = true
+	eng.play_card(echo, eng.enemies[0].stats)
+	_check("an echo sent to the discard gives the note naming the card",
+		notes.has(base + ", so Echo goes to your discard pile."))
+
+	eng.piles.hand.assign(fill.call(limit, "H"))
+	var spent: Array[CardData] = fill.call(3, "S")
+	eng.piles.exhaust_pile.assign(spent)
+	notes.clear()
+	eng.recall_from_exhaust(2)
+	_check("a recall of two cards from the exhaust pile into a full hand gives one note",
+		notes.size() == 1 and notes[0].begins_with(base + ", so ") and notes[0].ends_with(" goes to your discard pile."))
+
+	eng.piles.hand.assign(fill.call(limit, "H"))
+	eng.piles.discard_pile.assign(fill.call(3, "X"))
+	notes.clear()
+	eng.recall_from_discard(2)
+	_check("a recall from the discard pile that stops gives one note", notes == [base + "."])
+
+	RunManager.set_pet(&"hound")
+	RngManager.setup_run(9103)
+	eng._pet_deck.clear()
+	eng.piles.hand.clear()
+	eng._pet_arrival()
+	eng.piles.hand.assign(fill.call(limit, "H"))
+	notes.clear()
+	eng._pet_arrival()
+	_check("a companion's card that waits gives one note naming the companion",
+		notes == [base + ", so %s keeps its card for later." % RunManager.get_pet().display_name])
+
+	eng.piles.hand.assign(fill.call(limit - 5, "R"))
+	eng.piles.draw_pile.assign(fill.call(12, "D"))
+	notes.clear()
+	eng.start_player_turn()
+	var arrival := "%s brings you" % RunManager.get_pet().display_name
+	var stopped := 0
+	for line in notes:
+		if line == base + ".":
+			stopped += 1
+	_check("a turn that gives the Trick the last place says once that the draw stopped",
+		stopped == 1 and notes.size() == 2 and notes.any(func(t): return t.begins_with(arrival)))
+	RunManager.set_pet(&"")
+	Events.combat_note.disconnect(grab)
+	eng.free()

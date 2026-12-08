@@ -34,6 +34,11 @@ func hand_full() -> bool:
 	return hand.size() >= HAND_LIMIT
 
 
+## True when a draw would find a card, from the draw pile or from a discard it could reshuffle.
+func has_drawable() -> bool:
+	return not draw_pile.is_empty() or not discard_pile.is_empty()
+
+
 ## Draw a single card. Reshuffles discard into draw if empty. A full hand takes nothing: the
 ## draw pile is left as it is and nothing is reshuffled for a draw that cannot land.
 func draw_card() -> CardData:
