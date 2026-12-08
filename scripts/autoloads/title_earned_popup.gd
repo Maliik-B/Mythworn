@@ -12,6 +12,9 @@ const ANIMATE_IN_DURATION := 0.4
 const ANIMATE_OUT_DURATION := 0.25
 const CARD_W := 340.0       # fixed width; the card grows downward on hover only
 const MARGIN := 24.0        # inset from the top-right corner
+## Shown under the title's name when it was earned with both slots full, so the player knows it was
+## kept and not put on. A title earned into a free slot is worn at once and gets no line.
+const KEPT_LINE := "It is known, not worn, because you already hold two titles. Swap them at a rest site."
 
 var _root: Control
 var _queue: Array[StringName] = []
@@ -111,6 +114,18 @@ func _present_card(title_id: StringName) -> void:
 	name_lbl.add_theme_font_size_override("font_size", 22)
 	name_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.85))
 	vbox.add_child(name_lbl)
+
+	# Only a title that was not put on says so: always visible, not a hover detail.
+	if not RunManager.active_title_slots.has(title_id):
+		var kept_lbl = Label.new()
+		kept_lbl.name = "KeptLine"
+		kept_lbl.text = KEPT_LINE
+		kept_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		kept_lbl.add_theme_font_size_override("font_size", 13)
+		kept_lbl.add_theme_color_override("font_color", Color(0.72, 0.7, 0.64))
+		kept_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+		kept_lbl.custom_minimum_size.x = CARD_W - 40
+		vbox.add_child(kept_lbl)
 
 	# Description (Original tier flavor), hidden until hover.
 	var desc_lbl = Label.new()

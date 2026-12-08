@@ -6720,6 +6720,31 @@ func _test_title_earned_is_worn() -> void:
 	_check("a realm title earned at home is worn at its original tier",
 		RunManager.active_title_slots[0] == &"swords_bearer"
 		and RunManager.get_title_tier(&"swords_bearer") == TitleData.Tier.ORIGINAL)
+	# The popup says a title was kept and not worn, and says nothing for one that was put on.
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4260)
+	var live_before = TitleEarnedPopup._live_card
+	var showing_before: bool = TitleEarnedPopup._showing
+	TitleEarnedPopup.hold()
+	RunManager.award_title(&"the_gracious")
+	RunManager.award_title(&"swords_bearer")
+	RunManager.award_title(&"the_merciful")
+	var cards: Array = []
+	for id in [&"the_gracious", &"the_merciful"]:
+		TitleEarnedPopup._present_card(id)
+		cards.append(TitleEarnedPopup._live_card)
+	var worn_line = cards[0].find_child("KeptLine", true, false)
+	var kept_line = cards[1].find_child("KeptLine", true, false)
+	_check("a title put on at once has no line under its name", worn_line == null)
+	_check("a title kept for want of a slot says so, under its name and always visible",
+		kept_line != null and kept_line.visible and kept_line.text == TitleEarnedPopup.KEPT_LINE
+		and kept_line.get_index() == 2)
+	_check("the kept line holds no em dash", not TitleEarnedPopup.KEPT_LINE.contains(String.chr(0x2014)))
+	for card in cards:
+		card.queue_free()
+	TitleEarnedPopup._queue.clear()
+	TitleEarnedPopup._held = false
+	TitleEarnedPopup._live_card = live_before
+	TitleEarnedPopup._showing = showing_before
 	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4260)
 
 
