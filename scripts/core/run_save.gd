@@ -236,6 +236,9 @@ static func check(run: Dictionary) -> String:
 		return "no companion is called %s" % run["pet"]
 	if not _strings(run["visited"]):
 		return "the visited realms are not names"
+	# The events the run has been shown: a save from before the list was kept has no such key.
+	if run.has("events_seen") and not _strings(run["events_seen"]):
+		return "the events seen are not names"
 	why = check_map(run["map"], false)
 	if why != "":
 		return "map: " + why

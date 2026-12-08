@@ -43,6 +43,9 @@ func _ready() -> void:
 	if special != &"":
 		event = _build_special_event(special)
 		RunManager.pending_special_event = &""
+		# A record site is an event the pool draws too: once shown here, it is not drawn again.
+		if special in MapGenerator.RECORD_SITE_IDS:
+			RunManager.note_event_seen(event)
 	else:
 		# Ordinary event node. A scripted beat may be pinned to this visit's ordinal (e.g.
 		# Cass's intro as the guaranteed 2nd event); otherwise draw from the random pool.
@@ -56,6 +59,7 @@ func _ready() -> void:
 			var treasure_ok := map != null \
 				and MapGenerator.has_treasure_payoff(map, map.current_node_id)
 			event = EventPool.get_random_event_filtered(RngManager.event_rng, treasure_ok)
+			RunManager.note_event_seen(event)
 	_build_ui()
 	# A fight in the middle of an event (the Reliquary's chapel beast) left its page for the stage
 	# it returns to: what came before is told again, then this stage goes on under it.
@@ -125,7 +129,9 @@ func _build_special_event(id: StringName) -> EventData:
 			return _build_ygg_mound_after("The Gift Left", "The gift stays on the stone, and the ring comes out.")
 		_:
 			push_warning("Unknown special event id: %s" % id)
-			return EventPool.get_random_event(RngManager.event_rng)
+			var drawn := EventPool.get_random_event(RngManager.event_rng)
+			RunManager.note_event_seen(drawn)
+			return drawn
 
 
 # Yggdrasil's edge: a hall under the root, a debt, and three ways to pay it. Every line here is a

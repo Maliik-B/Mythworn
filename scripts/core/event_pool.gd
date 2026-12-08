@@ -4,31 +4,48 @@ class_name EventPool
 ## a route into a fight before anything asks, so nothing else's event is ever served in its place.
 
 
+## An event the run has already met (RunManager.events_seen) is left out of the draw while the pool
+## holds one it has not, so no event comes up twice until every one has been seen; then the whole
+## pool is drawn from again. The draw takes one randi_range either way, so only the list it indexes
+## shrinks and no stream moves out of step.
 static func get_random_event(rng: RandomNumberGenerator) -> EventData:
-	var pool = _build_pool()
+	var pool := _build_pool()
 	if pool.is_empty():
 		return null
-	return pool[rng.randi_range(0, pool.size() - 1)]
+	var fresh := _unseen(pool)
+	return fresh[rng.randi_range(0, fresh.size() - 1)]
 
 
 ## Like get_random_event, but drops events whose selection gate the caller can't satisfy.
 ## Currently that's only the treasure-reveal gate: the Campfire's cache needs a node downstream
 ## of the player to seat its fight, so when none exists the Campfire is excluded and a different
 ## event is drawn (rather than offering a "follow the map" choice that goes nowhere). Draws once
-## from the filtered pool, so the rng advances exactly as the unfiltered draw would.
+## from the filtered pool, so the rng advances exactly as the unfiltered draw would. Events the run
+## has met are left out of what the gate lets through, as in get_random_event.
 static func get_random_event_filtered(rng: RandomNumberGenerator, allow_treasure_reveal: bool) -> EventData:
 	var pool := _build_pool()
 	if pool.is_empty():
 		return null
-	if allow_treasure_reveal:
-		return pool[rng.randi_range(0, pool.size() - 1)]
-	var filtered: Array[EventData] = []
+	var eligible := pool
+	if not allow_treasure_reveal:
+		var filtered: Array[EventData] = []
+		for e in pool:
+			if not e.requires_treasure_payoff:
+				filtered.append(e)
+		if not filtered.is_empty():
+			eligible = filtered
+	var fresh := _unseen(eligible)
+	return fresh[rng.randi_range(0, fresh.size() - 1)]
+
+
+## The events of a pool this run has not been shown, or the whole pool when it has been shown every
+## one. An event is known by its name, and the pool holds no two alike.
+static func _unseen(pool: Array[EventData]) -> Array[EventData]:
+	var fresh: Array[EventData] = []
 	for e in pool:
-		if not e.requires_treasure_payoff:
-			filtered.append(e)
-	if filtered.is_empty():
-		filtered = pool
-	return filtered[rng.randi_range(0, filtered.size() - 1)]
+		if not RunManager.events_seen.has(e.event_name):
+			fresh.append(e)
+	return fresh if not fresh.is_empty() else pool
 
 
 ## The pool of the current route, refusing loudly if it has nothing to draw.

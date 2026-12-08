@@ -117,6 +117,7 @@ func _ready() -> void:
 	await _test_master_of_game_peek()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
+	_test_events_seen_draws()
 	await _test_run_save()
 	_test_music()
 	_test_scene_scripts_compile()
@@ -6547,6 +6548,7 @@ func _test_run_save() -> void:
 	RunSave.erase()
 	_test_run_save_round_trip()
 	_test_run_save_decaying_draw()
+	_test_run_save_events_seen()
 	_test_run_save_continues_the_same_run()
 	await _test_run_save_each_room()
 	_test_run_save_refusals()
@@ -6606,6 +6608,7 @@ func _run_with_everything() -> void:
 	RunManager.run_stats["floors_cleared"] = 4
 	EnemyPool.get_combat_encounter(3, config.enemy_difficulty_mult)  # the anti-repeat remembers it
 	EnemyPool.get_elite_encounter(config.enemy_difficulty_mult)  # the elite bag is part spent
+	RunManager.note_event_seen(EventPool._build_pool()[1])  # an event the run has been shown
 
 
 ## A draw that forgets itself as it is played (The Name I Gave Myself) keeps its count through a save:
@@ -6658,6 +6661,90 @@ func _test_run_save_decaying_draw() -> void:
 				entry["draws"] = bad
 		_check("a draw count of %s is refused by the check" % str(bad), RunSave.check(run) != "")
 	_check("the unmodified save is accepted by the check", RunSave.check(read["run"]) == "")
+
+
+## The events a run has been shown go through a save: the list comes back as it was, a save from
+## before the list was kept loads with an empty one, and a list that is not names is refused.
+func _test_run_save_events_seen() -> void:
+	_run_with_everything()
+	var shown: String = EventPool._build_pool()[1].event_name
+	RunManager.save_run()
+	var read := RunSave.read()
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 7)
+	RunManager.restore_state(read["run"])
+	_check("a continued run has been shown the events it had been shown",
+		RunManager.events_seen == [shown])
+	var old_run: Dictionary = read["run"].duplicate(true)
+	old_run.erase("events_seen")
+	_check("a save with no events seen is accepted by the check", RunSave.check(old_run) == "")
+	RunManager.note_event_seen(EventPool._build_pool()[0])
+	RunManager.restore_state(old_run)
+	_check("a save with no events seen loads with an empty list", RunManager.events_seen.is_empty())
+	for bad in [[5], "Rain", [["a"]]]:
+		var run: Dictionary = read["run"].duplicate(true)
+		run["events_seen"] = bad
+		_check("events seen of %s are refused by the check" % str(bad), RunSave.check(run) != "")
+
+
+## An event drawn at random does not come up again in a run while the route holds one the run has
+## not been shown; once it has been shown all, the draw falls back to the whole pool.
+func _test_events_seen_draws() -> void:
+	print("-- Events seen --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5151)
+	var pool := EventPool._build_pool()
+	var names := {}
+	for e in pool:
+		names[e.event_name] = true
+	_check("the pool holds no two events of one name", names.size() == pool.size())
+	_check("a new run has been shown no event", RunManager.events_seen.is_empty())
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31
+	var drawn := {}
+	var once := true
+	for i in pool.size():
+		var e := EventPool.get_random_event(rng)
+		once = once and not drawn.has(e.event_name)
+		drawn[e.event_name] = true
+		RunManager.note_event_seen(e)
+	_check("drawing as many times as the pool holds gives each event once",
+		once and drawn.size() == pool.size())
+	_check("with every event seen, the next draw still returns one of the pool",
+		names.has(EventPool.get_random_event(rng).event_name))
+	RunManager.note_event_seen(pool[0])
+	_check("noting an event twice records it once", RunManager.events_seen.size() == pool.size())
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5151)
+	_check("start_run clears the events seen", RunManager.events_seen.is_empty())
+	# The treasure gate still holds with the list: only the gate's events are unseen, and it asks
+	# for the events it lets through; allowed, the unseen one is the one drawn.
+	var gated: EventData = null
+	for e in pool:
+		if e.requires_treasure_payoff:
+			gated = e
+		else:
+			RunManager.note_event_seen(e)
+	_check("with every ungated event seen, a draw that bars the gated one falls back to the ungated",
+		not EventPool.get_random_event_filtered(rng, false).requires_treasure_payoff)
+	_check("with every ungated event seen, a draw that allows the gated one finds it unseen",
+		gated != null and EventPool.get_random_event_filtered(rng, true).event_name == gated.event_name)
+	# One draw is one randi_range, whatever the list holds.
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5151)
+	RunManager.note_event_seen(pool[0])
+	RunManager.note_event_seen(pool[1])
+	var a := RandomNumberGenerator.new()
+	var b := RandomNumberGenerator.new()
+	a.seed = 9
+	b.seed = 9
+	EventPool.get_random_event(a)
+	b.randi_range(0, pool.size() - 3)
+	_check("a draw takes one randi_range from its rng, over the events not yet seen", a.state == b.state)
+	var c := RandomNumberGenerator.new()
+	var d := RandomNumberGenerator.new()
+	c.seed = 9
+	d.seed = 9
+	EventPool.get_random_event_filtered(c, true)
+	d.randi_range(0, pool.size() - 3)
+	_check("the filtered draw takes one randi_range too", c.state == d.state)
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5151)
 
 
 ## Plays a card's decaying draw the way a play resolves it, against a stand-in that takes the draw.

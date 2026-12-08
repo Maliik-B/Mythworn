@@ -36,6 +36,10 @@ var event_story: Dictionary = {}
 ## route through pending_special_event before the scene change, so they never reach the
 ## random branch and never advance this count; it tracks only the player's "Nth event".
 var ordinary_event_count: int = 0
+## The names of the random-pool events this run has been shown (event_scene notes each as it opens),
+## so EventPool does not draw one again until it has run out of events it has not shown. Per run:
+## start_run clears it and the run's save carries it.
+var events_seen: Array[String] = []
 ## Pins a scripted story beat to a given ordinary-event ordinal: {ordinal:int -> event id}.
 ## Lets a beat play on, say, the player's 2nd event (Cass's intro) while the rest stay
 ## random. Empty = fully random. Populated per run in start_run; the ids resolve through
@@ -276,6 +280,7 @@ func start_run(character: CharacterData, seed_value: int = -1, starting_realm: S
 	event_story = {}
 	pending_event_combat = false
 	ordinary_event_count = 0
+	events_seen.clear()
 	# Scheduled story beats pinned to an ordinary-event ordinal (empty = fully random).
 	# Camelot's demo beat: Cass's "The Room That Isn't" is guaranteed as the 2nd event so
 	# her introduction always lands, with the rest of the run's events staying random.
@@ -358,6 +363,12 @@ func next_ordinary_event_script() -> StringName:
 		return &""
 	ordinary_event_count += 1
 	return scripted_event_schedule.get(ordinary_event_count, &"")
+
+
+## Records an event the player is shown, by its name, so the random draw passes it over from now on.
+func note_event_seen(event: EventData) -> void:
+	if event != null and not events_seen.has(event.event_name):
+		events_seen.append(event.event_name)
 
 
 func advance_act() -> void:
@@ -451,6 +462,7 @@ func save_state() -> Dictionary:
 		"last_crossing": crossing,
 		"realm_memory": memory,
 		"ordinary_event_count": ordinary_event_count,
+		"events_seen": events_seen.duplicate(),
 		"scripted_event_schedule": schedule,
 		"pending_map_boon": String(pending_map_boon),
 		"pending_combat_boon": String(pending_combat_boon),
@@ -519,6 +531,7 @@ func restore_state(run: Dictionary) -> void:
 	for realm_id in run["realm_memory"]:
 		realm_memory[StringName(realm_id)] = StringName(run["realm_memory"][realm_id])
 	ordinary_event_count = run["ordinary_event_count"]
+	events_seen.assign(run.get("events_seen", []))  # a save from before the list was kept has none
 	scripted_event_schedule = {}
 	for ordinal in run["scripted_event_schedule"]:
 		scripted_event_schedule[ordinal] = StringName(run["scripted_event_schedule"][ordinal])
