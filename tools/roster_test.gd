@@ -6446,6 +6446,7 @@ func _test_run_save() -> void:
 	RunSave.path = RUN_SAVE_TEST_PATH
 	RunSave.erase()
 	_test_run_save_round_trip()
+	_test_run_save_decaying_draw()
 	_test_run_save_continues_the_same_run()
 	await _test_run_save_each_room()
 	_test_run_save_refusals()
@@ -6480,6 +6481,9 @@ func _run_with_everything() -> void:
 	RunManager.wake_relic_by_name(String(RelicPool._build_woken_pool()[1].woken_from))
 	RunManager.current_deck[0].upgrade_card()
 	RunManager.add_card_to_deck(CardPool.get_memory_card(&"house_that_was"))
+	RunManager.add_card_to_deck(CardPool.get_memory_card(&"name_i_gave_myself"))
+	_play_the_draw(RunManager.current_deck[RunManager.current_deck.size() - 1])  # it forgets one: 4 -> 3
+	_play_the_draw(RunManager.current_deck[RunManager.current_deck.size() - 1])  # 3 -> 2
 	RunManager.add_card_to_deck(CardPool.get_curse_card(&"clinging_grief"))
 	RunManager.add_consumable(ConsumablePool.get_consumable(&"traveller_salve"))
 	RunManager.add_consumable(ConsumablePool.get_consumable(&"blade_oil"))
@@ -6502,6 +6506,90 @@ func _run_with_everything() -> void:
 	RunManager.run_stats["floors_cleared"] = 4
 	EnemyPool.get_combat_encounter(3, config.enemy_difficulty_mult)  # the anti-repeat remembers it
 	EnemyPool.get_elite_encounter(config.enemy_difficulty_mult)  # the elite bag is part spent
+
+
+## A draw that forgets itself as it is played (The Name I Gave Myself) keeps its count through a save:
+## the entry carries the counts, an upgrade taken after some decay comes back the same, a save written
+## without them still loads at the full count, and a malformed count is refused.
+func _test_run_save_decaying_draw() -> void:
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4243)
+	RunManager.add_card_to_deck(CardPool.get_memory_card(&"name_i_gave_myself"))
+	RunManager.add_card_to_deck(CardPool.get_memory_card(&"name_i_gave_myself"))
+	var plain: CardData = RunManager.current_deck[RunManager.current_deck.size() - 2]
+	var later: CardData = RunManager.current_deck[RunManager.current_deck.size() - 1]
+	_play_the_draw(plain)
+	_play_the_draw(plain)
+	_play_the_draw(later)
+	later.upgrade_card()  # 4 -> 3 by the play, then 3 -> 4 by the upgrade (a fresh upgraded one draws 5)
+	_check("the decayed draws stand at 2 and 4 before the save",
+		_draw_count(plain) == 2 and _draw_count(later) == 4 and later.upgraded)
+	_check("a card with no decaying draw saves as its name and its upgrade alone",
+		RunSave.card_to_dict(RunManager.current_deck[0]).size() == 2)
+	_check("a card with a decaying draw saves the count it holds",
+		RunSave.card_to_dict(plain).has("draws") and RunSave.card_to_dict(plain)["draws"] == [2])
+	RunManager.save_run()
+	var read := RunSave.read()
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 7)
+	RunManager.restore_state(read["run"])
+	var back_plain: CardData = null
+	var back_later: CardData = null
+	for c in RunManager.current_deck:
+		if c.card_name == "The Name I Gave Myself":
+			back_plain = c
+		elif c.card_name == "The Name I Gave Myself+":
+			back_later = c
+	_check("a continued run draws the count the card had when it was saved",
+		back_plain != null and _draw_count(back_plain) == 2 and _drawn_by_playing(back_plain) == 2)
+	_check("an upgraded card decayed before the save comes back at the same count",
+		back_later != null and _draw_count(back_later) == 4 and back_later.upgraded)
+	# A save written before the counts were kept has no such field.
+	var old_run: Dictionary = read["run"].duplicate(true)
+	for entry in old_run["deck"]:
+		entry.erase("draws")
+	_check("a save with no draw counts is accepted by the check", RunSave.check(old_run) == "")
+	var old_cards := RunSave.deck_from_list([{"name": "The Name I Gave Myself", "upgraded": false},
+		{"name": "The Name I Gave Myself", "upgraded": true}], CharacterPool.build_emo_hybrid())
+	_check("a deck entry with no draw counts loads at the full draw, upgraded or not",
+		_draw_count(old_cards[0]) == 4 and _draw_count(old_cards[1]) == 5)
+	for bad in [[-1], [1.5], ["2"], 2]:
+		var run: Dictionary = read["run"].duplicate(true)
+		for entry in run["deck"]:
+			if entry.has("draws"):
+				entry["draws"] = bad
+		_check("a draw count of %s is refused by the check" % str(bad), RunSave.check(run) != "")
+	_check("the unmodified save is accepted by the check", RunSave.check(read["run"]) == "")
+
+
+## Plays a card's decaying draw the way a play resolves it, against a stand-in that takes the draw.
+func _play_the_draw(card: CardData) -> void:
+	for e in card.get_active_effects():
+		if e is DrawEffect:
+			e.apply(null, null, DrawProbe.new())
+
+
+func _draw_count(card: CardData) -> int:
+	for e in card.get_active_effects():
+		if e is DrawEffect:
+			return e.value
+	return -1
+
+
+## How many cards a play of the card's draw asks for (on a copy, so the count does not move).
+func _drawn_by_playing(card: CardData) -> int:
+	var probe := DrawProbe.new()
+	for e in card.duplicate_card().get_active_effects():
+		if e is DrawEffect:
+			e.apply(null, null, probe)
+	return probe.drawn
+
+
+## A stand-in for the combat a draw resolves against: it counts the cards asked for.
+class DrawProbe:
+	extends RefCounted
+	var drawn := 0
+
+	func draw_cards(n: int) -> void:
+		drawn += n
 
 
 ## Two saved runs as plain values are the same, floats within a hair (text round trips them).

@@ -290,6 +290,12 @@ static func _check_deck(deck: Array) -> String:
 			return "a card is not saved whole"
 		if not index.has(entry["name"]):
 			return "no card is called %s" % entry["name"]
+		if entry.has("draws"):
+			if typeof(entry["draws"]) != TYPE_ARRAY:
+				return "a card's draw counts are not a list"
+			for count in entry["draws"]:
+				if typeof(count) != TYPE_INT or count < 0:
+					return "a card's draw count is not a number from zero up"
 	return ""
 
 
@@ -482,12 +488,24 @@ static func config_from_dict(d: Dictionary) -> RealmConfig:
 
 ## A deck card as a saved entry: the card's own name, and whether it was upgraded (an upgrade adds
 ## "+" to the name and raises its numbers, which rebuilding the card and upgrading it again repeats).
+## A card holding a draw that decays as it is played (DrawEffect.decay_per_play) also saves the
+## count each of those draws has now, in the order the card holds them, since playing lowers the
+## count on the deck's own instance and a rebuilt card would start from the full one. A card with
+## no such draw saves exactly the two fields.
 static func card_to_dict(card: CardData) -> Dictionary:
-	return {"name": card.card_name.trim_suffix("+") if card.upgraded else card.card_name,
+	var entry := {"name": card.card_name.trim_suffix("+") if card.upgraded else card.card_name,
 		"upgraded": card.upgraded}
+	var draws := _decaying_draws(card)
+	if not draws.is_empty():
+		var counts: Array = []
+		for d in draws:
+			counts.append(d.value)
+		entry["draws"] = counts
+	return entry
 
 
-## A checked deck's cards, each a fresh instance built from the game's own card.
+## A checked deck's cards, each a fresh instance built from the game's own card. The decayed draw
+## counts are put back after the upgrade, which would otherwise raise a count the play had lowered.
 static func deck_from_list(deck: Array, character: CharacterData) -> Array[CardData]:
 	var index := CardPool.build_card_index(character)
 	var cards: Array[CardData] = []
@@ -495,8 +513,21 @@ static func deck_from_list(deck: Array, character: CharacterData) -> Array[CardD
 		var card: CardData = index[entry["name"]].duplicate_card()
 		if entry["upgraded"]:
 			card.upgrade_card()
+		if entry.has("draws"):
+			var draws := _decaying_draws(card)
+			for i in mini(draws.size(), entry["draws"].size()):
+				draws[i].value = entry["draws"][i]
 		cards.append(card)
 	return cards
+
+
+## The draws on a card that forget themselves as it is played, in the order it holds them.
+static func _decaying_draws(card: CardData) -> Array[DrawEffect]:
+	var out: Array[DrawEffect] = []
+	for e in card.get_active_effects():
+		if e is DrawEffect and e.decay_per_play > 0:
+			out.append(e)
+	return out
 
 
 ## Names as StringNames, for the typed arrays RunManager holds.
