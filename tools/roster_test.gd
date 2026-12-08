@@ -59,6 +59,7 @@ func _ready() -> void:
 	await _test_one_card_look()
 	_test_pets()
 	_test_master_of_game()
+	_test_act_one_seats_swept()
 	_test_map_node_looks()
 	_test_card_face_words()
 	_test_end_screen_follow()
@@ -4551,6 +4552,40 @@ func _test_master_of_game() -> void:
 	_check("leaving them with him changes nothing", RunManager.gold == 25 and RunManager.pet_id == &"hawk")
 	es.free()
 	_reset_consumable_state()
+
+
+## Both seats the generator fills on every Camelot act-1 map, swept over 300 seeds under each pledge
+## setting the entry choice can leave: the neutral map, the court's and the folk's. A map that
+## lacked either would be a silent gap, since the placers return without a word when no node
+## qualifies.
+func _test_act_one_seats_swept() -> void:
+	var court := VNPool._court_config()
+	var folk := VNPool._folk_config()
+	var settings := [[1.0, false], [court.elite_frequency_mult, court.elite_weaken],
+		[folk.elite_frequency_mult, folk.elite_weaken]]
+	var maps := 0
+	var no_huntsman := 0
+	var no_record := 0
+	for setting in settings:
+		for s in range(300):
+			var rng := RandomNumberGenerator.new()
+			rng.seed = s
+			var map := MapGenerator.generate(rng, &"camelot", 1, setting[0], setting[1])
+			maps += 1
+			var huntsman := false
+			var record := false
+			for id in map.nodes:
+				var sid: StringName = map.nodes[id].scripted_event_id
+				if sid == MapGenerator.MASTER_OF_GAME_ID:
+					huntsman = true
+				elif sid in MapGenerator.RECORD_SITE_IDS:
+					record = true
+			if not huntsman:
+				no_huntsman += 1
+			if not record:
+				no_record += 1
+	_check("every Camelot act-1 map seats the Master of Game and a record site (%d maps: %d without the one, %d without the other)"
+		% [maps, no_huntsman, no_record], maps == 900 and no_huntsman == 0 and no_record == 0)
 
 
 ## The forgotten relics. Six dormant forms roll in the reward pool, each naming a woken

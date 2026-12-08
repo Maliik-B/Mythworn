@@ -106,7 +106,7 @@ static func generate(rng: RandomNumberGenerator, realm_id: StringName = &"",
 	# Phase 6: Assign node types: always NEUTRAL now. The realm-entry pledge shapes the
 	# map via a recorded transform (Phase 7b) instead of an invisible generation weight, so
 	# the map can show exactly which nodes the choice changed.
-	_assign_types(map, rng, 1.0)
+	_assign_types(map, rng)
 
 	# Phase 7: Realm-specific signature nodes
 	_apply_realm_specifics(map, realm_id, act, rng)
@@ -572,6 +572,10 @@ static func _reachable_from(map: MapData, start_id: int) -> Dictionary:
 # real decision: services and elites are NOT floor-locked, so different paths carry
 # different risk/reward (a shop-bearing route, an elite-heavy route, a safe route).
 const MIN_ELITE_FLOOR := 4      # no elites in the opening stretch (deck too thin)
+# MIN_REST_FLOOR and MIN_SHOP_FLOOR are guards. The opening table (floors up to 4) holds no rest
+# and no shop, so the two gates in _pick_interior_type bind only if that table gains one. The shop
+# floor also bounds where the shop guarantee may turn a combat node into a shop
+# (_ensure_shop_access), which is the one place either binds today.
 const MIN_REST_FLOOR := 3
 const MIN_SHOP_FLOOR := 3
 const MAX_ELITES_PER_PATH := 3  # cap the risk any single route can pile on
@@ -584,8 +588,7 @@ const MIN_SHOPS_TOTAL := 2      # at least this many shops exist somewhere on th
 ## (Elite/Rest/Shop) sit back-to-back on a path and min-floor rules hold. A pair of
 ## guarantee passes then cap elites-per-path and ensure a reachable shop (incl. a
 ## back-half gold sink) exists, without forcing one onto every route.
-static func _assign_types(map: MapData, rng: RandomNumberGenerator,
-		elite_frequency_mult: float = 1.0) -> void:
+static func _assign_types(map: MapData, rng: RandomNumberGenerator) -> void:
 	var last := map.floor_count - 1
 
 	# Fixed structural floors: the opening fight, a guaranteed pre-boss rest so
@@ -611,7 +614,7 @@ static func _assign_types(map: MapData, rng: RandomNumberGenerator,
 	# Fill the interior bottom-up so each node can see its parents' assigned types.
 	for floor in range(1, last - 1):
 		for node in map.get_nodes_on_floor(floor):
-			node.node_type = _pick_interior_type(node, floor, last, preds, map, rng, elite_frequency_mult)
+			node.node_type = _pick_interior_type(node, floor, last, preds, map, rng)
 
 	# Path-aware guarantees.
 	_enforce_elite_cap(map)
@@ -620,9 +623,8 @@ static func _assign_types(map: MapData, rng: RandomNumberGenerator,
 
 ## Weighted, constrained type roll for one interior node.
 static func _pick_interior_type(node: MapNode, floor: int, last: int,
-		preds: Dictionary, map: MapData, rng: RandomNumberGenerator,
-		elite_frequency_mult: float = 1.0) -> MapNode.NodeType:
-	var weights := _region_weights(floor, last, elite_frequency_mult)
+		preds: Dictionary, map: MapData, rng: RandomNumberGenerator) -> MapNode.NodeType:
+	var weights := _region_weights(floor, last)
 
 	# Min-floor gates.
 	if floor < MIN_ELITE_FLOOR:
@@ -650,7 +652,7 @@ static func _pick_interior_type(node: MapNode, floor: int, last: int,
 ## Region-weighted base distribution (before constraints). Early floors are mostly
 ## fights to build the deck; the mid/late board opens up to elites, services, and
 ## more events/mysteries.
-static func _region_weights(floor: int, last: int, elite_frequency_mult: float = 1.0) -> Dictionary:
+static func _region_weights(floor: int, last: int) -> Dictionary:
 	var w: Dictionary
 	if floor <= 4:
 		w = {
@@ -677,11 +679,6 @@ static func _region_weights(floor: int, last: int, elite_frequency_mult: float =
 			MapNode.NodeType.REST: 10.0,
 			MapNode.NodeType.SHOP: 14.0,
 		}
-	# Realm-config elite-frequency knob: scale the ELITE weight so a "dangerous" realm
-	# carries more elites (and a "safe" one fewer). The min-floor gate + no-two-in-a-row
-	# + elite cap constraints in _pick_interior_type / _enforce_elite_cap still apply.
-	if w.has(MapNode.NodeType.ELITE):
-		w[MapNode.NodeType.ELITE] *= elite_frequency_mult
 	return w
 
 
