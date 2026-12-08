@@ -258,7 +258,7 @@ func start_run(character: CharacterData, seed_value: int = -1, starting_realm: S
 	gold = 50  # base starting purse so the first shop isn't empty-handed
 	relics.clear()
 	consumables.clear()
-	pet_id = &""
+	set_pet(&"")
 	run_active = true
 	current_map = null
 	realm_config = RealmConfig.new()  # neutral until the realm-entry VN sets it
@@ -959,9 +959,10 @@ func apply_liaison_gift(liaison: StringName) -> void:
 # --- Companion ---
 
 ## Takes a companion on (an event grants it). An unknown id is refused with a warning and leaves
-## the current companion alone; a second grant replaces the first.
+## the current companion alone; a second grant replaces the first. The empty id is no companion at
+## all: it clears the one that travels, and start_run uses it to begin a run with none.
 func set_pet(id: StringName) -> void:
-	if PetPool.get_pet(id) == null:
+	if id != &"" and PetPool.get_pet(id) == null:
 		push_warning("set_pet: unknown pet id '%s'" % id)
 		return
 	pet_id = id

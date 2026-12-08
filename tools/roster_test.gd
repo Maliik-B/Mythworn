@@ -4316,6 +4316,13 @@ func _test_pets() -> void:
 		orders.size() > 1)
 	RunManager.set_pet(&"nope")
 	_check("an unknown pet id is refused and the hound stays", RunManager.pet_id == &"hound")
+	RunManager.set_pet(&"")
+	_check("the empty pet id clears the companion", RunManager.pet_id == &"" and RunManager.get_pet() == null)
+	RunManager.set_pet(&"hawk")
+	RunManager.set_pet(&"nope")
+	_check("an unknown id after a companion leaves the companion in place",
+		RunManager.pet_id == &"hawk" and RunManager.get_pet() != null)
+	RunManager.set_pet(&"hound")
 	eng.free()
 
 	# --- Arrival is seeded: two runs of the same seed see the same cards, for every pet.
@@ -4450,6 +4457,9 @@ func _test_pets() -> void:
 		thrown in feng.piles.hand and thrown not in feng.piles.discard_pile and feng.energy == 2)
 	_check("the ferret's four hurt nothing themselves", quarry.current_hp == q_hp)
 	feng.free()
+	RunManager.set_pet(&"hound")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4242)
+	_check("a new run begins with no companion", RunManager.pet_id == &"" and RunManager.get_pet() == null)
 	_reset_consumable_state()
 
 
