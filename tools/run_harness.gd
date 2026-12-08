@@ -25,6 +25,9 @@ extends Node
 ##   --relic=NAME       carry this relic from floor 1 (a dormant or a woken form)
 ##   --title=ID         wear this title from floor 1
 ##   --sweep=pets|forgotten|titles   a paired batch per variant on the same seeds, as differences
+##   --flow             add a PASSION FLOW section to the report: the floor each pole is first reached,
+##                      tier crossings, the time spent in each tier, and the card offers by pool and tier
+##                      (a read of the bot, adds no draw; the runs and the rest of the report are unchanged)
 ##
 ## MODEL of a Water-committing player (the shared planning policy); sets bands; playtest finalizes.
 
@@ -68,8 +71,13 @@ var _prefer: Array = ["hound", "hawk", "ferret"]
 var _force_relic := ""
 var _force_title: StringName = &""
 var _sweep := ""
+var _flow := false  # --flow: add the PASSION FLOW section (a read: it draws from no stream)
+
+# The pools a card reward draws from, by card name, for the flow's offer counts. Filled in _ready.
+var _pool_of := {}
 
 # Per-run scratch, reset in _walk_run.
+var _flow_offers: Array = []  # per card reward: {tier, offered: [pool, ...], picked: pool}
 var _hp_lost_total := 0
 var _consumables_used := 0
 var _fights: Array = []   # per combat: {node, won, turns, lost, passion}
@@ -89,6 +97,8 @@ func _ready() -> void:
 		"   title: %s" % _force_title if _force_title != &"" else ""])
 	print("===============================================================")
 	_character = _build_emo_hybrid()
+	if _flow:
+		_index_pools()
 	var scene_script: GDScript = load(EVENT_SCENE)
 	_scene = scene_script.new()
 
@@ -98,6 +108,8 @@ func _ready() -> void:
 		var agg := _batch(_pet_mode, _force_relic, _force_title)
 		if not _aborted:
 			_report(agg)
+			if _flow:
+				_report_flow(agg)
 	_scene.free()
 	if _aborted:
 		print("\n== run harness ABORTED at the memory ceiling; no report ==\n")
@@ -126,6 +138,8 @@ func _read_args() -> void:
 			_force_title = StringName(a.substr(8))
 		elif a.begins_with("--sweep="):
 			_sweep = a.substr(8)
+		elif a == "--flow":
+			_flow = true
 
 
 # ============================================================
@@ -201,6 +215,7 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 	_hp_lost_total = 0
 	_consumables_used = 0
 	_fights = []
+	_flow_offers = []
 	if pet_mode in ["hound", "hawk", "ferret"]:
 		RunManager.set_pet(StringName(pet_mode))
 	if relic != "":
@@ -218,6 +233,7 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 	var boss_start_hp := -1
 	var gold_spent := 0
 	var passion_by_node: Array[int] = []
+	var tier_by_node: Array[int] = []
 	var pet_at_boss := ""
 	var forgotten_at_boss := 0
 	var woken_at_boss := 0
@@ -274,6 +290,7 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 		min_p = mini(min_p, p)
 		max_p = maxi(max_p, p)
 		tiers_seen[RunManager.get_passion_tier()] = true
+		tier_by_node.append(RunManager.get_passion_tier())
 		if died_floor >= 0 or _aborted:
 			break
 
@@ -302,6 +319,8 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 	agg["gold_end"] += RunManager.gold
 	agg["deck_size"] += RunManager.current_deck.size()
 	agg["consumables_used"] += _consumables_used
+	if _flow:
+		_fold_flow(agg, tier_by_node)
 	for i in passion_by_node.size():
 		if agg["passion_node"].size() <= i:
 			agg["passion_node"].append(0.0)
@@ -435,6 +454,8 @@ func _award_gold(node: String, floor_num: int) -> void:
 func _draft_reward() -> void:
 	var choices := CardPool.get_reward_choices(RngManager.loot_rng)
 	var best := _best_card(choices)
+	if _flow:
+		_note_offer(choices, best)
 	if best != null:
 		RunManager.add_card_to_deck(best)
 
@@ -822,6 +843,159 @@ func _report(a: Dictionary) -> void:
 	print("  companion held: %s" % (", ".join(pets) if not pets.is_empty() else "none"))
 	print("  forgotten relics still dormant: avg %.2f   woken: avg %.2f" % [
 		float(a["forgotten_at_boss"]) / reached, float(a["woken_at_boss"]) / reached])
+
+
+# ============================================================
+# PASSION FLOW (--flow): how Passion moves through the bot's runs
+# ============================================================
+
+const POOL_NAMES := ["primary", "secondary", "generic", "other"]
+const TIER_NAMES := ["Hollow", "Wavering", "Steady", "Inspired", "Blazing"]
+
+
+## Which pool each card name belongs to: the keeper's two schools, then the generic pool.
+func _index_pools() -> void:
+	_pool_of = {}
+	for c in CardPool._build_generic_pool():
+		_pool_of[c.card_name] = "generic"
+	for c in _character.secondary_cards:
+		_pool_of[c.card_name] = "secondary"
+	for c in _character.primary_cards:
+		_pool_of[c.card_name] = "primary"
+
+
+func _pool_name(c: CardData) -> String:
+	return _pool_of.get(c.card_name, "other")
+
+
+## One card reward as it was shown: the tier it was shown at, the pool of every card offered, and
+## the pool of the pick. Counted by name after the cards are drawn; it draws nothing.
+func _note_offer(choices: Array[CardData], picked: CardData) -> void:
+	var offered: Array = []
+	for c in choices:
+		offered.append(_pool_name(c))
+	_flow_offers.append({"tier": RunManager.get_passion_tier(), "offered": offered,
+		"picked": _pool_name(picked) if picked != null else ""})
+
+
+## Folds one run's tier samples and card rewards into the batch's flow numbers.
+func _fold_flow(agg: Dictionary, tier_by_node: Array[int]) -> void:
+	if not agg.has("flow"):
+		var offered: Array = []
+		var picked: Array = []
+		for t in 5:
+			offered.append({})
+			picked.append({})
+		agg["flow"] = {"first": {PassionState.Tier.HOLLOW: [], PassionState.Tier.BLAZING: []},
+			"crossings": [], "samples": [0, 0, 0, 0, 0], "offers_n": [0, 0, 0, 0, 0],
+			"offered": offered, "picked": picked}
+	var fl: Dictionary = agg["flow"]
+	for pole in fl["first"]:
+		for k in tier_by_node.size():
+			if tier_by_node[k] == pole:
+				fl["first"][pole].append(k + 1)  # the floor: the sample after node k + 1
+				break
+	var crossed := 0
+	for k in tier_by_node.size():
+		fl["samples"][tier_by_node[k]] += 1
+		if k > 0 and tier_by_node[k] != tier_by_node[k - 1]:
+			crossed += 1
+	fl["crossings"].append(crossed)
+	for o in _flow_offers:
+		var t: int = o["tier"]
+		fl["offers_n"][t] += 1
+		for p in o["offered"]:
+			fl["offered"][t][p] = fl["offered"][t].get(p, 0) + 1
+		if o["picked"] != "":
+			fl["picked"][t][o["picked"]] = fl["picked"][t].get(o["picked"], 0) + 1
+
+
+## Nearest-rank percentile of a sorted array of numbers (p in 0..1).
+func _pct(sorted: Array, p: float) -> float:
+	return float(sorted[clampi(ceili(p * sorted.size()) - 1, 0, sorted.size() - 1)])
+
+
+## The middle of a sorted array (the mean of the two middle values when the count is even).
+func _median(sorted: Array) -> float:
+	var n := sorted.size()
+	if n % 2 == 1:
+		return float(sorted[n / 2])
+	return 0.5 * (float(sorted[n / 2 - 1]) + float(sorted[n / 2]))
+
+
+func _report_flow(a: Dictionary) -> void:
+	var n := int(a["runs"])
+	var fl: Dictionary = a.get("flow", {})
+	print("\nPASSION FLOW: this measures a Water-committing bot (COMMIT_TARGET %d, the shared planning" % COMMIT_TARGET)
+	print("  policy, picks by rarity and Water first), not players. Companion mode: %s. %d runs." % [
+		_pet_mode, n])
+	if fl.is_empty():
+		print("  (no runs)")
+		return
+	print("  Passion is sampled once after each node, so a crossing inside a fight that comes back")
+	print("  before the fight ends is not seen. Floors are the node numbers of the layout (1..%d)." % LAYOUT.size())
+
+	print("\n  First floor at a pole tier (of all %d runs; floors among the runs that got there):" % n)
+	for pole in [PassionState.Tier.BLAZING, PassionState.Tier.HOLLOW]:
+		var floors: Array = fl["first"][pole]
+		floors.sort()
+		if floors.is_empty():
+			print("    %-8s reached in 0%% of runs (0/%d)" % [TIER_NAMES[pole], n])
+		else:
+			print("    %-8s reached in %.1f%% of runs (%d/%d)   floor: median %.1f  p10 %.0f  p90 %.0f" % [
+				TIER_NAMES[pole], 100.0 * floors.size() / n, floors.size(), n, _median(floors),
+				_pct(floors, 0.1), _pct(floors, 0.9)])
+
+	var cross: Array = fl["crossings"]
+	cross.sort()
+	var csum := 0
+	for c in cross:
+		csum += c
+	print("\n  Tier crossings per run (a change of tier between two consecutive samples):")
+	print("    mean %.2f   median %.1f   p90 %.0f   max %d" % [
+		float(csum) / n, _median(cross), _pct(cross, 0.9), cross[cross.size() - 1]])
+
+	var total := 0
+	for t in 5:
+		total += fl["samples"][t]
+	var parts: PackedStringArray = []
+	for t in 5:
+		parts.append("%s %.1f%%" % [TIER_NAMES[t], 100.0 * fl["samples"][t] / maxf(1.0, total)])
+	print("\n  Share of samples in each tier (%d samples, %.1f a run): %s" % [
+		total, float(total) / n, ", ".join(parts)])
+
+	var school_name := {"primary": "%s (primary)" % _character.primary_personality,
+		"secondary": "%s (secondary)" % _character.secondary_personality,
+		"generic": "generic", "other": "other"}
+	for kind in ["offered", "picked"]:
+		var heading := "Cards shown in a card reward" if kind == "offered" else "Cards the bot picked"
+		print("\n  %s, by pool; overall, then by the tier at the moment of the offer:" % heading)
+		print("    %-18s %9s  %s" % ["", "overall", " ".join(PackedStringArray(TIER_NAMES.map(func(s): return "%8s" % s)))])
+		var tier_total: Array = [0, 0, 0, 0, 0]
+		var all_total := 0
+		for t in 5:
+			for p in fl[kind][t]:
+				tier_total[t] += fl[kind][t][p]
+			all_total += tier_total[t]
+		for p in POOL_NAMES:
+			var overall := 0
+			var cells: PackedStringArray = []
+			for t in 5:
+				var cnt: int = fl[kind][t].get(p, 0)
+				overall += cnt
+				cells.append("%7.1f%%" % (100.0 * cnt / tier_total[t]) if tier_total[t] > 0 else "       -")
+			if p == "other" and overall == 0:
+				continue
+			print("    %-18s %8.1f%%  %s" % [school_name[p], 100.0 * overall / maxf(1.0, all_total),
+				" ".join(cells)])
+		var tcells: PackedStringArray = []
+		for t in 5:
+			tcells.append("%8d" % tier_total[t])
+		print("    %-18s %9d  %s" % ["count", all_total, " ".join(tcells)])
+	var rewards := 0
+	for t in 5:
+		rewards += fl["offers_n"][t]
+	print("  (%d card rewards, %.1f a run; the shop's wares are not counted)" % [rewards, float(rewards) / n])
 
 
 func _tier_name(v: int) -> String:
