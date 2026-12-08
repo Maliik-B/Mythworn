@@ -138,7 +138,7 @@ static func _woken(relic_name: String, woken_from: StringName, desc: String,
 static func _build_quest_pool() -> Array[RelicData]:
 	var pool: Array[RelicData] = []
 	pool.append(_relic("Excalibur",
-		"A blade that adheres to its wielder. Toggle between Sword (adds a power card to each combat) and Sight (reveals enemy intent one turn ahead) between battles.",
+		"A blade that adheres to its wielder. Toggle between Sword (shuffles an Excalibur attack into your draw pile each combat) and Sight (reveals enemy intent one turn ahead) between battles.",
 		RelicData.RelicRarity.BOSS, RelicData.RelicTrigger.ON_PICKUP,
 		RelicData.RelicEffect.NONE, 0))
 

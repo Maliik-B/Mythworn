@@ -1172,7 +1172,7 @@ func _update_bottom_bar() -> void:
 		excalibur_btn.visible = true
 		var mode_label := "⚔ Sword" if RunManager.excalibur_mode == RunManager.ExcaliburMode.SWORD else "◉ Sight"
 		excalibur_btn.text = "Excalibur: %s" % mode_label
-		excalibur_btn.tooltip_text = ("Click to toggle. Sword adds a power card to each combat;"
+		excalibur_btn.tooltip_text = ("Click to toggle. Sword shuffles an Excalibur attack into your draw pile each combat;"
 			+ " Sight reveals enemy intent one turn ahead.")
 	else:
 		excalibur_btn.visible = false

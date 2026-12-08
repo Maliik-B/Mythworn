@@ -136,7 +136,7 @@ var _title_applied_max_hp_bonus: int = 0
 var _title_active_charges: Dictionary[StringName, int] = {}
 
 # --- Excalibur dual-mode ---
-# Sword (0) adds the Excalibur power card to the player's draw pile at start of
+# Sword (0) shuffles the Excalibur attack card into the player's draw pile at start of
 # each combat. Sight (1) is passive: reveals enemy intents one turn ahead.
 # Defaults to Sword. The toggle is only meaningful when the player holds the
 # Excalibur relic; if they don't, this value is ignored.
