@@ -420,7 +420,12 @@ func start_player_turn() -> void:
 	_process_powers()
 	energy_refill = energy
 
-	var drawn = piles.draw_cards(HAND_SIZE)
+	# The companion's card is let in ahead of the regular draw: with a companion the draw stops one
+	# short of the limit, so the Trick that arrives after it takes the last place. The order stays
+	# draw, then arrival, so the rng streams run as they always did.
+	var reserved: int = 1 if RunManager.get_pet() != null else 0
+	var room: int = maxi(0, PileManager.HAND_LIMIT - reserved - piles.hand.size())
+	var drawn = piles.draw_cards(mini(HAND_SIZE, room))
 	for card in drawn:
 		Events.card_drawn.emit(card)
 	_pet_arrival()

@@ -27,7 +27,7 @@ func shuffle_draw_pile() -> void:
 ## The most cards a hand holds. A draw into a full hand stops and the card stays on the draw
 ## pile; a card made or returned into a full hand goes to the discard instead. Every site that
 ## adds to the hand reads this one number.
-const HAND_LIMIT := 10
+const HAND_LIMIT := 7
 
 
 func hand_full() -> bool:

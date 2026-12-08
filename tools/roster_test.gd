@@ -7310,7 +7310,8 @@ func _test_save_fault_reasons() -> void:
 
 ## A hand holds at most PileManager.HAND_LIMIT cards: a draw into a full hand stops and leaves
 ## the card on the draw pile, a card made or returned into a full hand goes to the discard, and
-## a companion's Trick is not brought (it stays in the pet's deck).
+## a companion's Trick is not brought (it stays in the pet's deck). With a companion the turn's
+## draw leaves the last place for the Trick. Every size below follows the constant.
 func _test_hand_limit() -> void:
 	var limit: int = PileManager.HAND_LIMIT
 	var fill := func(n: int, tag: String) -> Array[CardData]:
@@ -7318,6 +7319,11 @@ func _test_hand_limit() -> void:
 		for i in n:
 			cards.append(_neutral_attack("%s%d" % [tag, i], 1, 1))
 		return cards
+	var names_to := func(n: int) -> PackedStringArray:
+		var out := PackedStringArray()
+		for i in n:
+			out.append("D%d" % i)
+		return out
 
 	# --- The pile: a full hand draws nothing, and a draw that cannot land reshuffles nothing.
 	var pm := PileManager.new()
@@ -7325,44 +7331,63 @@ func _test_hand_limit() -> void:
 	pm.draw_pile.assign(fill.call(5, "D"))
 	var before_names := _deck_names(pm.draw_pile)
 	var drawn_full := pm.draw_cards(3)
-	_check("a hand of the limit drawing stays at the limit with the draw pile unchanged and in order",
-		limit == 10 and pm.hand.size() == limit and drawn_full.is_empty()
-		and _deck_names(pm.draw_pile) == before_names)
+	_check("a full hand drawing stays at the limit with the draw pile unchanged and in order",
+		pm.hand.size() == limit and drawn_full.is_empty() and _deck_names(pm.draw_pile) == before_names)
 	pm.draw_pile.clear()
 	pm.discard_pile.assign(fill.call(3, "X"))
 	var rng_state: int = RngManager.deck_rng.state
 	pm.draw_cards(2)
 	_check("a draw into a full hand does not reshuffle the discard",
 		pm.discard_pile.size() == 3 and pm.draw_pile.is_empty() and RngManager.deck_rng.state == rng_state)
-	var pm8 := PileManager.new()
-	pm8.hand.assign(fill.call(8, "H"))
-	pm8.draw_pile.assign(fill.call(8, "D"))
-	var got := pm8.draw_cards(5)
-	_check("a hand of 8 drawing 5 takes 2, holds 10 and leaves six on the draw pile in order",
-		got.size() == 2 and pm8.hand.size() == limit
-		and _deck_names(pm8.draw_pile) == PackedStringArray(["D0", "D1", "D2", "D3", "D4", "D5"]))
+	var pm2 := PileManager.new()
+	pm2.hand.assign(fill.call(limit - 2, "H"))
+	pm2.draw_pile.assign(fill.call(8, "D"))
+	var got := pm2.draw_cards(5)
+	_check("a hand two short of the limit drawing 5 takes 2, fills up and leaves six in order",
+		got.size() == 2 and pm2.hand.size() == limit and _deck_names(pm2.draw_pile) == names_to.call(6))
 	var pm5 := PileManager.new()
-	pm5.hand.assign(fill.call(5, "H"))
+	pm5.hand.assign(fill.call(limit - 5, "H"))
 	pm5.draw_pile.assign(fill.call(8, "D"))
 	pm5.draw_cards(5)
-	_check("a hand of 5 drawing 5 holds 10 and leaves three on the draw pile in order",
-		pm5.hand.size() == limit and _deck_names(pm5.draw_pile) == PackedStringArray(["D0", "D1", "D2"]))
+	_check("a hand five short of the limit drawing 5 fills up and leaves three in order",
+		pm5.hand.size() == limit and _deck_names(pm5.draw_pile) == names_to.call(3))
 
-	# --- The turn's draw stops at the limit when the hand carries retained cards.
+	# --- The turn's draw: five without a companion, one short of the limit with one so the Trick
+	# takes the last place, and nothing when retained cards fill the hand.
 	RunManager.set_pet(&"")
 	var eng := _consumable_engine()
-	eng.piles.hand.assign(fill.call(8, "R"))
+	eng.piles.hand.assign(fill.call(limit - 5, "R"))
 	eng.piles.draw_pile.assign(fill.call(12, "D"))
 	eng.start_player_turn()
-	_check("the turn's draw with 8 retained cards stops at 10 and leaves ten on the draw pile",
+	_check("without a companion a hand with room for five draws five and stops at the limit",
+		eng.piles.hand.size() == limit and eng.piles.draw_pile.size() == 7)
+	eng.piles.hand.assign(fill.call(limit - 2, "R"))
+	eng.piles.draw_pile.assign(fill.call(12, "D"))
+	eng.start_player_turn()
+	_check("without a companion a hand two short of the limit draws two and stops there",
 		eng.piles.hand.size() == limit and eng.piles.draw_pile.size() == 10)
+	RunManager.set_pet(&"hound")
+	RngManager.setup_run(9102)
+	eng._pet_deck.clear()
+	eng.piles.hand.assign(fill.call(limit - 5, "R"))
+	eng.piles.draw_pile.assign(fill.call(12, "D"))
+	eng.start_player_turn()
+	_check("with a companion the draw leaves the last place: 4 drawn, then the Trick (%d held)" % limit,
+		eng.piles.hand.size() == limit and eng.piles.draw_pile.size() == 8 and eng.piles.hand[limit - 1].trick)
+	var kept_deck: int = eng._pet_deck.size()
+	eng.piles.hand.assign(fill.call(limit, "R"))
+	eng.piles.draw_pile.assign(fill.call(12, "D"))
+	eng.start_player_turn()
+	_check("with a companion and retained cards filling the hand nothing is drawn and the Trick waits",
+		eng.piles.hand.size() == limit and eng.piles.draw_pile.size() == 12 and eng._pet_deck.size() == kept_deck)
+	RunManager.set_pet(&"")
 
 	# --- An echoing card into a full hand lands in the discard.
 	var echo := _neutral_attack("Echo", 0, 1)
 	var echo_draw := DrawEffect.new()
 	echo_draw.value = 3
 	echo.effects.append(echo_draw)
-	eng.piles.hand.assign(fill.call(9, "E"))
+	eng.piles.hand.assign(fill.call(limit - 1, "E"))
 	eng.piles.hand.append(echo)
 	eng.piles.draw_pile.assign(fill.call(5, "D"))
 	eng.piles.discard_pile.clear()
@@ -7379,7 +7404,7 @@ func _test_hand_limit() -> void:
 	_check("the discard recall into a full hand moves nothing and draws no rng",
 		eng.piles.hand.size() == limit and eng.piles.discard_pile.size() == 3
 		and RngManager.deck_rng.state == dig_state)
-	eng.piles.hand.assign(fill.call(9, "H"))
+	eng.piles.hand.assign(fill.call(limit - 1, "H"))
 	eng.recall_from_discard(2)
 	_check("the discard recall takes only what the hand has room for",
 		eng.piles.hand.size() == limit and eng.piles.discard_pile.size() == 2)
@@ -7414,10 +7439,10 @@ func _test_hand_limit() -> void:
 	RunManager.set_pet(&"")
 	eng.free()
 
-	# --- One number: the engine adds no limit of its own, and its four adds ask the pile.
+	# --- One number: the engine adds no limit of its own, and its adds ask the pile.
 	var src := FileAccess.get_file_as_string("res://scripts/core/combat_engine.gd")
 	_check("the engine reads the pile's limit at every add and defines none of its own",
-		src.count("piles.hand_full()") >= 4 and src.find("HAND_LIMIT") == -1)
+		src.count("piles.hand_full()") >= 4 and src.find("const HAND_LIMIT") == -1)
 
 
 ## A rest heals what is missing up to 30% of max HP, and says so: the button prints that number and the
