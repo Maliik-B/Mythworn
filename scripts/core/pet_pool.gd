@@ -9,6 +9,12 @@ class_name PetPool
 ## Every number here is PROVISIONAL; the harness models pets.
 
 
+## What a companion costs in gold, whichever it is: the Master of Game's three choices charge it and
+## the map's tooltip for his node names it. Companions are priced here, with the pets, so no screen
+## holds a copy of the number.
+const COMPANION_PRICE := 75
+
+
 ## Returns the pet with this id, or null for an unknown id (and for &"", meaning none).
 static func get_pet(id: StringName) -> PetData:
 	match id:

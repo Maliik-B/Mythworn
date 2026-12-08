@@ -1777,7 +1777,7 @@ func _create_node_button(node: MapNode) -> Button:
 	# The Master of Game is meant to be found: the tooltip says what is sold there, so a run that
 	# wants a companion can route to it.
 	if node.scripted_event_id == MapGenerator.MASTER_OF_GAME_ID:
-		btn.tooltip_text = "The Master of Game: a huntsman selling his lord's animals. A companion, 75 gold."
+		btn.tooltip_text = "The Master of Game: a huntsman selling his lord's animals. A companion, %d gold." % PetPool.COMPANION_PRICE
 	# The record site seated late in the act: a place that keeps records, where a forgotten relic
 	# can be given its name back. Named, so a keeper carrying one can route to it.
 	elif node.scripted_event_id in MapGenerator.RECORD_SITE_IDS:

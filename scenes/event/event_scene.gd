@@ -660,35 +660,35 @@ func _build_master_of_game_event() -> EventData:
 
 	if held == null or held.id != &"hound":
 		var hound = EventData.EventChoice.new()
-		hound.text = "Take the hound. (75 gold)"
+		hound.text = "Take the hound. (%d gold)" % PetPool.COMPANION_PRICE
 		hound.result_text = ("He whistles one out of the kennel, a lean hound grey in the muzzle, "
 			+ "and it comes to your hand as though it has been waiting for exactly this. \"That one "
 			+ "knows the work,\" he says. He does not say goodbye to it. He goes back to the "
 			+ "feeding. At the gate the hound looks back once, and then does not again." + stays)
-		hound.gold_change = -75
+		hound.gold_change = -PetPool.COMPANION_PRICE
 		hound.grants_pet = &"hound"
 		e.choices.append(hound)
 
 	if held == null or held.id != &"hawk":
 		var hawk = EventData.EventChoice.new()
-		hawk.text = "Take the hawk. (75 gold)"
+		hawk.text = "Take the hawk. (%d gold)" % PetPool.COMPANION_PRICE
 		hawk.result_text = ("He brings the peregrine out of the mews hooded and sets her on your "
 			+ "fist, and shows you the jesses, and unhoods her. She looks at you the way they look "
 			+ "at everything, as though you were a long way down. \"She'll wait on for a man who "
 			+ "stands still,\" he says. \"Stand still.\"" + stays)
-		hawk.gold_change = -75
+		hawk.gold_change = -PetPool.COMPANION_PRICE
 		hawk.grants_pet = &"hawk"
 		e.choices.append(hawk)
 
 	if held == null or held.id != &"ferret":
 		var ferret = EventData.EventChoice.new()
-		ferret.text = "Take the ferret. (75 gold)"
+		ferret.text = "Take the ferret. (%d gold)" % PetPool.COMPANION_PRICE
 		ferret.result_text = ("He reaches into a box by the door and comes out with a ferret, long "
 			+ "and pale and already trying to go down his sleeve, and puts it in your hands, where "
 			+ "it tries to go down yours. \"Keep it fed and it will keep you fed,\" he says, \"and "
 			+ "keep your fingers out of the way of it.\" It is a smaller thing than the others, and "
 			+ "he charges you the same, and does not explain." + stays)
-		ferret.gold_change = -75
+		ferret.gold_change = -PetPool.COMPANION_PRICE
 		ferret.grants_pet = &"ferret"
 		e.choices.append(ferret)
 

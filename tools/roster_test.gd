@@ -4508,6 +4508,28 @@ func _test_master_of_game() -> void:
 	_check("with no companion he offers all three animals at 75 each, and a leave",
 		animals == 3 and priced and ev.choices.size() == 4 and leave != null
 		and leave.gold_change == 0 and leave.grants_pet == &"")
+	# The price is written once (PetPool.COMPANION_PRICE) and read by the three choices and the map's
+	# tooltip; what a player reads is held here as literals, so a change to the constant that left a
+	# line wrong would show.
+	var said := {}
+	var charges := true
+	for ch in ev.choices:
+		if ch.grants_pet != &"":
+			said[ch.grants_pet] = ch.text
+			charges = charges and ch.gold_change == -PetPool.COMPANION_PRICE
+	_check("the three choices each charge the one companion price", charges and said.size() == 3)
+	_check("the three choices read as they always have",
+		said.get(&"hound") == "Take the hound. (75 gold)" and said.get(&"hawk") == "Take the hawk. (75 gold)"
+		and said.get(&"ferret") == "Take the ferret. (75 gold)")
+	var map_scene = load("res://scenes/map/map_scene.gd").new()
+	var huntsman_node := MapNode.new()
+	huntsman_node.node_type = MapNode.NodeType.EVENT
+	huntsman_node.scripted_event_id = MapGenerator.MASTER_OF_GAME_ID
+	var huntsman_btn: Button = map_scene._create_node_button(huntsman_node)
+	_check("the map's tooltip for his node names the price as it always has",
+		huntsman_btn.tooltip_text == "The Master of Game: a huntsman selling his lord's animals. A companion, 75 gold.")
+	huntsman_btn.free()
+	map_scene.free()
 	RunManager.set_pet(&"hound")
 	ev = es._build_master_of_game_event()
 	var offered: Array[StringName] = []
