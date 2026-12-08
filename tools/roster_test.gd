@@ -7457,7 +7457,7 @@ func _test_rest_heal() -> void:
 		RunManager.current_hp = case[0]
 		var scene: Control = load("res://scenes/rest/rest_scene.tscn").instantiate()
 		get_tree().root.add_child(scene)
-		var button_says: bool = scene.heal_btn.text.find("Heal %d HP" % case[1]) != -1
+		var button_says: bool = scene.heal_btn.text.ends_with("Heal %d HP" % case[1])
 		scene._on_heal()
 		_check("a rest at %d of 80 prints Heal %d on its button and reports %d healed" % [
 				case[0], case[1], case[2]],

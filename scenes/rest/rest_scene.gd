@@ -85,7 +85,7 @@ void fragment() {
 	choice_container.add_theme_constant_override("separation", 40)
 	main_vbox.add_child(choice_container)
 
-	heal_btn = _add_choice_button("Rest", "Heal %d HP (30%%)" % _heal_amount(),
+	heal_btn = _add_choice_button("Rest", "Heal %d HP" % _heal_amount(),
 		Color(0.3, 0.8, 0.4), _on_heal)
 
 	var has_upgradable = _get_upgradable_cards().size() > 0
