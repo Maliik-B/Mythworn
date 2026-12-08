@@ -24,8 +24,21 @@ func shuffle_draw_pile() -> void:
 	RngManager.shuffle(draw_pile, RngManager.deck_rng)
 
 
-## Draw a single card. Reshuffles discard into draw if empty.
+## The most cards a hand holds. A draw into a full hand stops and the card stays on the draw
+## pile; a card made or returned into a full hand goes to the discard instead. Every site that
+## adds to the hand reads this one number.
+const HAND_LIMIT := 10
+
+
+func hand_full() -> bool:
+	return hand.size() >= HAND_LIMIT
+
+
+## Draw a single card. Reshuffles discard into draw if empty. A full hand takes nothing: the
+## draw pile is left as it is and nothing is reshuffled for a draw that cannot land.
 func draw_card() -> CardData:
+	if hand_full():
+		return null
 	if draw_pile.is_empty():
 		reshuffle_discard_into_draw()
 	if draw_pile.is_empty():

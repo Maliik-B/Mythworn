@@ -433,6 +433,11 @@ func _pet_arrival() -> void:
 	var pet := RunManager.get_pet()
 	if pet == null:
 		return
+	# A full hand has no room for the Trick: it is not brought, and stays in the pet's deck to
+	# arrive on a later turn (it never enters the deck's piles, so there is no discard to send
+	# it to). This is the one place the Trick meets the hand limit.
+	if piles.hand_full():
+		return
 	if _pet_deck.is_empty():
 		_pet_deck = PetPool.build_cards(pet.id)
 		if _pet_deck.is_empty():
@@ -772,9 +777,13 @@ func play_card(card: CardData, target: CombatantStats) -> bool:
 		Events.card_exhausted.emit(card)
 	elif echoes:
 		# Back to the hand, and only the card: the energy it cost stays spent.
-		piles.hand.append(card)
-		Events.card_drawn.emit(card)
-		Events.combat_note.emit("%s comes back to your hand." % card.card_name)
+		if piles.hand_full():
+			piles.discard_pile.append(card)
+			Events.card_discarded.emit(card)
+		else:
+			piles.hand.append(card)
+			Events.card_drawn.emit(card)
+			Events.combat_note.emit("%s comes back to your hand." % card.card_name)
 	else:
 		piles.discard_pile.append(card)
 		Events.card_discarded.emit(card)
@@ -963,8 +972,12 @@ func recall_from_exhaust(count: int) -> void:
 		var idx = RngManager.deck_rng.randi_range(0, piles.exhaust_pile.size() - 1)
 		var card: CardData = piles.exhaust_pile[idx]
 		piles.exhaust_pile.remove_at(idx)
-		piles.hand.append(card)
-		Events.card_drawn.emit(card)
+		if piles.hand_full():
+			piles.discard_pile.append(card)
+			Events.card_discarded.emit(card)
+		else:
+			piles.hand.append(card)
+			Events.card_drawn.emit(card)
 
 
 ## Returns up to `count` random cards from the discard pile back to the hand (the ferret's Dig).
@@ -974,6 +987,8 @@ func recall_from_discard(count: int) -> void:
 		return
 	var n: int = mini(count, piles.discard_pile.size())
 	for i in n:
+		if piles.hand_full():
+			break  # the cards are already in the discard: nothing moves, and no rng is drawn
 		var idx: int = RngManager.deck_rng.randi_range(0, piles.discard_pile.size() - 1)
 		var card: CardData = piles.discard_pile[idx]
 		piles.discard_pile.remove_at(idx)

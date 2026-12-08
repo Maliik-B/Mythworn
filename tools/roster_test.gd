@@ -58,6 +58,7 @@ func _ready() -> void:
 	_test_hover_note()
 	await _test_one_card_look()
 	_test_pets()
+	_test_hand_limit()
 	_test_master_of_game()
 	_test_act_one_seats_swept()
 	_test_map_node_looks()
@@ -7303,3 +7304,115 @@ func _test_save_fault_reasons() -> void:
 			lines[RunSave.fault_line(fault)] = true
 	_check("each reason has its own line", lines.size() == RunSave.Fault.size() - 1)
 	RunSave.erase()
+
+
+## A hand holds at most PileManager.HAND_LIMIT cards: a draw into a full hand stops and leaves
+## the card on the draw pile, a card made or returned into a full hand goes to the discard, and
+## a companion's Trick is not brought (it stays in the pet's deck).
+func _test_hand_limit() -> void:
+	var limit: int = PileManager.HAND_LIMIT
+	var fill := func(n: int, tag: String) -> Array[CardData]:
+		var cards: Array[CardData] = []
+		for i in n:
+			cards.append(_neutral_attack("%s%d" % [tag, i], 1, 1))
+		return cards
+
+	# --- The pile: a full hand draws nothing, and a draw that cannot land reshuffles nothing.
+	var pm := PileManager.new()
+	pm.hand.assign(fill.call(limit, "H"))
+	pm.draw_pile.assign(fill.call(5, "D"))
+	var before_names := _deck_names(pm.draw_pile)
+	var drawn_full := pm.draw_cards(3)
+	_check("a hand of the limit drawing stays at the limit with the draw pile unchanged and in order",
+		limit == 10 and pm.hand.size() == limit and drawn_full.is_empty()
+		and _deck_names(pm.draw_pile) == before_names)
+	pm.draw_pile.clear()
+	pm.discard_pile.assign(fill.call(3, "X"))
+	var rng_state: int = RngManager.deck_rng.state
+	pm.draw_cards(2)
+	_check("a draw into a full hand does not reshuffle the discard",
+		pm.discard_pile.size() == 3 and pm.draw_pile.is_empty() and RngManager.deck_rng.state == rng_state)
+	var pm8 := PileManager.new()
+	pm8.hand.assign(fill.call(8, "H"))
+	pm8.draw_pile.assign(fill.call(8, "D"))
+	var got := pm8.draw_cards(5)
+	_check("a hand of 8 drawing 5 takes 2, holds 10 and leaves six on the draw pile in order",
+		got.size() == 2 and pm8.hand.size() == limit
+		and _deck_names(pm8.draw_pile) == PackedStringArray(["D0", "D1", "D2", "D3", "D4", "D5"]))
+	var pm5 := PileManager.new()
+	pm5.hand.assign(fill.call(5, "H"))
+	pm5.draw_pile.assign(fill.call(8, "D"))
+	pm5.draw_cards(5)
+	_check("a hand of 5 drawing 5 holds 10 and leaves three on the draw pile in order",
+		pm5.hand.size() == limit and _deck_names(pm5.draw_pile) == PackedStringArray(["D0", "D1", "D2"]))
+
+	# --- The turn's draw stops at the limit when the hand carries retained cards.
+	RunManager.set_pet(&"")
+	var eng := _consumable_engine()
+	eng.piles.hand.assign(fill.call(8, "R"))
+	eng.piles.draw_pile.assign(fill.call(12, "D"))
+	eng.start_player_turn()
+	_check("the turn's draw with 8 retained cards stops at 10 and leaves ten on the draw pile",
+		eng.piles.hand.size() == limit and eng.piles.draw_pile.size() == 10)
+
+	# --- An echoing card into a full hand lands in the discard.
+	var echo := _neutral_attack("Echo", 0, 1)
+	var echo_draw := DrawEffect.new()
+	echo_draw.value = 3
+	echo.effects.append(echo_draw)
+	eng.piles.hand.assign(fill.call(9, "E"))
+	eng.piles.hand.append(echo)
+	eng.piles.draw_pile.assign(fill.call(5, "D"))
+	eng.piles.discard_pile.clear()
+	eng._unfading_pending = true
+	eng.play_card(echo, eng.enemies[0].stats)
+	_check("an echoing card into a full hand lands in the discard",
+		eng.piles.hand.size() == limit and echo not in eng.piles.hand and echo in eng.piles.discard_pile)
+
+	# --- Dig into a full hand moves nothing and draws no rng.
+	eng.piles.hand.assign(fill.call(limit, "H"))
+	eng.piles.discard_pile.assign(fill.call(3, "X"))
+	var dig_state: int = RngManager.deck_rng.state
+	eng.recall_from_discard(2)
+	_check("the discard recall into a full hand moves nothing and draws no rng",
+		eng.piles.hand.size() == limit and eng.piles.discard_pile.size() == 3
+		and RngManager.deck_rng.state == dig_state)
+	eng.piles.hand.assign(fill.call(9, "H"))
+	eng.recall_from_discard(2)
+	_check("the discard recall takes only what the hand has room for",
+		eng.piles.hand.size() == limit and eng.piles.discard_pile.size() == 2)
+
+	# --- The exhaust recall into a full hand lands in the discard.
+	eng.piles.hand.assign(fill.call(limit, "H"))
+	eng.piles.discard_pile.clear()
+	var spent: Array[CardData] = fill.call(2, "S")
+	eng.piles.exhaust_pile.assign(spent)
+	eng.recall_from_exhaust(1)
+	_check("the exhaust recall into a full hand moves the card to the discard",
+		eng.piles.hand.size() == limit and eng.piles.exhaust_pile.size() == 1
+		and eng.piles.discard_pile.size() == 1)
+
+	# --- The Trick is not brought into a full hand and stays in the pet's deck.
+	RunManager.set_pet(&"hound")
+	RngManager.setup_run(9101)
+	eng.piles.hand.clear()
+	eng._pet_deck.clear()
+	eng._pet_arrival()
+	var deck_left: int = eng._pet_deck.size()
+	eng.piles.hand.assign(fill.call(limit, "H"))
+	var trick_state: int = RngManager.deck_rng.state
+	eng._pet_arrival()
+	_check("a Trick is not brought into a full hand: the hand holds, its deck keeps the card, no rng",
+		deck_left > 0 and eng.piles.hand.size() == limit and eng._pet_deck.size() == deck_left
+		and RngManager.deck_rng.state == trick_state)
+	eng.piles.hand.assign(fill.call(limit - 1, "H"))
+	eng._pet_arrival()
+	_check("the Trick arrives once the hand has room",
+		eng.piles.hand.size() == limit and eng._pet_deck.size() == deck_left - 1)
+	RunManager.set_pet(&"")
+	eng.free()
+
+	# --- One number: the engine adds no limit of its own, and its four adds ask the pile.
+	var src := FileAccess.get_file_as_string("res://scripts/core/combat_engine.gd")
+	_check("the engine reads the pile's limit at every add and defines none of its own",
+		src.count("piles.hand_full()") >= 4 and src.find("HAND_LIMIT") == -1)
