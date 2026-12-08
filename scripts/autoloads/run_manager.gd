@@ -1093,7 +1093,10 @@ func _expire_consumables_at_border(new_realm: StringName) -> void:
 
 # --- Titles ---
 
-## Award a title to the player. Adds it to earned_title_ids but does NOT auto-equip.
+## Award a title to the player. Adds it to earned_title_ids, and puts it on at once into the first
+## empty slot, so its passive counts from that moment (Events.title_earned fires after, with the title
+## already worn). With both slots full it is earned but not worn, and only a rest site can put it on.
+## The same for every caller: an event, the crown decision, the demo's end.
 ## Returns true if it was newly awarded, false if already owned.
 func award_title(title_id: StringName) -> bool:
 	if earned_title_ids.has(title_id):
@@ -1113,6 +1116,9 @@ func award_title(title_id: StringName) -> bool:
 		_title_has_left_origin[title_id] = false
 		_title_has_returned[title_id] = false
 		_title_reclaimed[title_id] = false
+	var free_slot := active_title_slots.find(&"")
+	if free_slot != -1:
+		equip_title(free_slot, title_id)
 	Events.title_earned.emit(title_id)
 	return true
 

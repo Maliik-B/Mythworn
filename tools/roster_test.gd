@@ -118,6 +118,7 @@ func _ready() -> void:
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
+	_test_title_earned_is_worn()
 	await _test_run_save()
 	_test_music()
 	_test_scene_scripts_compile()
@@ -6684,6 +6685,42 @@ func _test_run_save_events_seen() -> void:
 		var run: Dictionary = read["run"].duplicate(true)
 		run["events_seen"] = bad
 		_check("events seen of %s are refused by the check" % str(bad), RunSave.check(run) != "")
+
+
+## A title earned while a slot is empty is worn at once, into the first empty slot, so its passive
+## counts from that moment; with both slots full it is earned and not worn; earned twice changes nothing.
+func _test_title_earned_is_worn() -> void:
+	print("-- Titles earned --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4260)
+	var worn_when_announced := [false]
+	var on_earned := func(id): worn_when_announced[0] = RunManager.active_title_slots.has(id)
+	Events.title_earned.connect(on_earned)
+	RunManager.award_title(&"the_gracious")
+	Events.title_earned.disconnect(on_earned)
+	_check("a title earned with both slots empty goes into the first",
+		RunManager.active_title_slots == [&"the_gracious", &""])
+	_check("its passive counts the moment it is earned", RunManager.get_card_reward_bonus() == 1)
+	_check("it is already worn when the announcement fires", worn_when_announced[0])
+	RunManager.award_title(&"swords_bearer")
+	_check("with the first slot taken, a title earned lands in the second",
+		RunManager.active_title_slots == [&"the_gracious", &"swords_bearer"])
+	var slots_before: Array = RunManager.active_title_slots.duplicate()
+	RunManager.award_title(&"the_merciful")
+	_check("with both slots full, a title earned is kept and not worn",
+		RunManager.earned_title_ids.has(&"the_merciful") and RunManager.active_title_slots == slots_before)
+	_check("a title earned a second time changes nothing",
+		not RunManager.award_title(&"the_gracious") and RunManager.active_title_slots == slots_before
+		and RunManager.earned_title_ids.count(&"the_gracious") == 1)
+	RunManager.equip_title(0, &"")
+	RunManager.award_title(&"the_compassionate")
+	_check("a title earned with only the second slot taken lands in the first",
+		RunManager.active_title_slots == [&"the_compassionate", &"swords_bearer"])
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4260)
+	RunManager.award_title(&"swords_bearer")
+	_check("a realm title earned at home is worn at its original tier",
+		RunManager.active_title_slots[0] == &"swords_bearer"
+		and RunManager.get_title_tier(&"swords_bearer") == TitleData.Tier.ORIGINAL)
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4260)
 
 
 ## An event drawn at random does not come up again in a run while the route holds one the run has
