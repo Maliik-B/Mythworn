@@ -1763,7 +1763,7 @@ func _create_node_button(node: MapNode) -> Button:
 		MapNode.NodeType.COMBAT: "Battle enemies for card rewards and gold",
 		MapNode.NodeType.ELITE: "Tough enemy: higher rewards + relic",
 		MapNode.NodeType.REST: "Rest to heal or upgrade a card",
-		MapNode.NodeType.SHOP: "Spend gold on cards, relics, and card removal",
+		MapNode.NodeType.SHOP: "Spend gold on cards, relics, and more",
 		MapNode.NodeType.EVENT: "A narrative encounter with choices",
 		MapNode.NodeType.MYSTERY: "Unknown: could be anything",
 		MapNode.NodeType.BOSS: "Defeat the act boss to advance",
