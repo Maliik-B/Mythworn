@@ -59,6 +59,8 @@ func _ready() -> void:
 	await _test_one_card_look()
 	_test_pets()
 	_test_hand_limit()
+	_test_rest_heal()
+	_test_energy_refill()
 	_test_master_of_game()
 	_test_act_one_seats_swept()
 	_test_map_node_looks()
@@ -7416,3 +7418,60 @@ func _test_hand_limit() -> void:
 	var src := FileAccess.get_file_as_string("res://scripts/core/combat_engine.gd")
 	_check("the engine reads the pile's limit at every add and defines none of its own",
 		src.count("piles.hand_full()") >= 4 and src.find("HAND_LIMIT") == -1)
+
+
+## A rest heals what is missing up to 30% of max HP, and says so: the button prints that number and the
+## message reports the HP the heal really restored.
+func _test_rest_heal() -> void:
+	var kept_hp: int = RunManager.current_hp
+	var kept_max: int = RunManager.max_hp
+	RunManager.max_hp = 80
+	var cases := [[40, 24, 24], [70, 10, 10], [76, 4, 4], [80, 0, 0]]
+	for case in cases:
+		RunManager.current_hp = case[0]
+		var scene: Control = load("res://scenes/rest/rest_scene.tscn").instantiate()
+		get_tree().root.add_child(scene)
+		var button_says: bool = scene.heal_btn.text.find("Heal %d HP" % case[1]) != -1
+		scene._on_heal()
+		_check("a rest at %d of 80 prints Heal %d on its button and reports %d healed" % [
+				case[0], case[1], case[2]],
+			button_says and RunManager.current_hp == case[0] + case[2]
+			and scene.info_label.text.begins_with("Healed %d HP!" % case[2]))
+		scene.free()
+	RunManager.current_hp = kept_hp
+	RunManager.max_hp = kept_max
+
+
+## The label reads energy over the turn's own refill: Conviction at a pole is a standing gain that
+## widens the refill, off a pole it is the plain three, and a one-off gain (an Energy card) raises
+## the energy and leaves the refill where it was.
+func _test_energy_refill() -> void:
+	var kept_character = RunManager.current_character
+	var kept_passion = RunManager.passion
+	RunManager.current_character = CharacterPool.build_emo_hybrid()
+	RunManager.passion = PassionState.new()
+	var eng := _consumable_engine()
+	eng.player_stats.powers[Powers.CONVICTION] = 1
+	RunManager.passion.current_value = 0
+	eng.start_player_turn()
+	_check("with Conviction off a pole the refill is 3 and the turn starts at 3",
+		eng.energy_refill == 3 and eng.energy == 3)
+	RunManager.passion.current_value = 60
+	eng.start_player_turn()
+	_check("with Conviction at a pole the refill is 4 and the turn starts at 4",
+		eng.energy_refill == 4 and eng.energy == 4)
+	var spark := CardData.new()
+	spark.card_name = "Spark"
+	spark.energy_cost = 0
+	spark.card_type = CardData.CardType.SKILL
+	spark.target_type = CardData.TargetType.SELF
+	var gain := EnergyEffect.new()
+	gain.value = 2
+	spark.effects.append(gain)
+	eng.piles.hand.append(spark)
+	eng.play_card(spark, eng.player_stats)
+	_check("an Energy card raises the energy to 6 and leaves the refill at 4",
+		eng.energy == 6 and eng.energy_refill == 4)
+	eng.free()
+	RunManager.current_character = kept_character
+	RunManager.passion = kept_passion

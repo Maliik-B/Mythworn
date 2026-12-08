@@ -24,6 +24,11 @@ const CHILL_FREEZE_THRESHOLD := 10
 
 var phase: Phase = Phase.PLAYER_TURN_START
 var energy: int = MAX_ENERGY
+## The energy a turn begins with: MAX_ENERGY plus what a standing source adds at the start of every
+## turn (Conviction at a pole). The label reads "energy / refill", so a gain that lasts as long as
+## the effect behind it widens the denominator, and a one-off gain (an Energy card, a kill that
+## pays one) shows above it, as 4 / 3. Set where the turn's start effects end, before the draw.
+var energy_refill: int = MAX_ENERGY
 var turn_number: int = 0
 # The player's first Block this fight, while it still stands (The Oath-Ring, Guest of the Hall): 0
 # before it is gained and after the Block next falls. Gained only once a fight.
@@ -413,6 +418,7 @@ func start_player_turn() -> void:
 	_apply_thurible_turn_start()
 	_apply_title_turn_start_effects()
 	_process_powers()
+	energy_refill = energy
 
 	var drawn = piles.draw_cards(HAND_SIZE)
 	for card in drawn:

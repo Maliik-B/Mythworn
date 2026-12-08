@@ -2156,7 +2156,9 @@ func _refresh_ui() -> void:
 	hp_label.text = "HP: %d / %d" % [combat_engine.player_stats.current_hp,
 		combat_engine.player_stats.max_hp]
 	block_label.text = "Block: %d" % combat_engine.player_stats.block
-	energy_label.text = "Energy: %d / %d" % [combat_engine.energy, CombatEngine.MAX_ENERGY]
+	# Over the turn's own refill (see CombatEngine.energy_refill): a standing gain widens it, a
+	# one-off gain shows above it.
+	energy_label.text = "Energy: %d / %d" % [combat_engine.energy, combat_engine.energy_refill]
 
 	if RunManager.passion:
 		var tier = RunManager.get_passion_tier()

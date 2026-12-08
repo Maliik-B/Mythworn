@@ -85,8 +85,7 @@ void fragment() {
 	choice_container.add_theme_constant_override("separation", 40)
 	main_vbox.add_child(choice_container)
 
-	var heal_amount = int(RunManager.max_hp * 0.3)
-	heal_btn = _add_choice_button("Rest", "Heal %d HP (30%%)" % heal_amount,
+	heal_btn = _add_choice_button("Rest", "Heal %d HP (30%%)" % _heal_amount(),
 		Color(0.3, 0.8, 0.4), _on_heal)
 
 	var has_upgradable = _get_upgradable_cards().size() > 0
@@ -234,9 +233,16 @@ func _on_view_map() -> void:
 # HEAL
 # ============================================================
 
+## What a rest restores: 30% of max HP, but no more than is missing, since the heal stops at max.
+## The button prints this number and the message reports it, measured after the heal.
+func _heal_amount() -> int:
+	return mini(int(RunManager.max_hp * 0.3), RunManager.max_hp - RunManager.current_hp)
+
+
 func _on_heal() -> void:
-	var heal_amount = int(RunManager.max_hp * 0.3)
-	RunManager.heal(heal_amount)
+	var hp_before: int = RunManager.current_hp
+	RunManager.heal(int(RunManager.max_hp * 0.3))
+	var heal_amount: int = RunManager.current_hp - hp_before
 	AudioManager.play_sfx("heal")
 	info_label.text = "Healed %d HP! (HP: %d / %d)" % [
 		heal_amount, RunManager.current_hp, RunManager.max_hp]
