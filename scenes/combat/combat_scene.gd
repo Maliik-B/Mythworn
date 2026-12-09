@@ -2055,11 +2055,9 @@ func _update_enemy_panel(enemy: EnemyCombatState) -> void:
 				intent_color = StageSkin.c("intent_attack")
 				for effect in enemy.current_intent.effects:
 					if effect is DamageEffect and not effect.apply_to_source:
-						var modified = effect.value
-						modified += enemy.stats.get_status_stacks(StatusEffects.STRENGTH)
-						if enemy.stats.has_status(StatusEffects.WEAK):
-							modified = int(modified * 0.75)
-						modified = maxi(0, modified)
+						# What the blow lands for on you now: its Strength and Weak, your Vulnerable,
+						# the Scabbard and Intangible, through the one function deal_damage uses.
+						var modified: int = combat_engine.intent_hit_on_player(effect, enemy.stats)
 						var hits: int = effect.hits
 						if hits > 1:
 							# Multi-hit: show per-hit (base [modified]) plus the real total, so

@@ -133,6 +133,7 @@ func _ready() -> void:
 	_test_title_earned_is_worn()
 	await _test_run_save()
 	_test_music()
+	await _test_intent_numbers_live()
 	_test_scene_scripts_compile()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -6216,6 +6217,105 @@ func _glossary_fights() -> Array:
 	groups.append(EnemyPool.get_haugbui(false))
 	groups.append(EnemyPool.get_haugbui(true))
 	return groups
+
+
+## The number on an enemy's intent is what a real hit takes off the player: the live fight, with each
+## modifier the engine knows set up in turn (see _test_intent_numbers).
+func _test_intent_numbers_live() -> void:
+	print("-- The intent's number --")
+	var window_before := get_window().size
+	var scene: Control = await _combat_scene_in(Vector2i(1920, 1080), 616161)
+	await _test_intent_numbers(scene, scene.combat_engine.enemies[0])
+	scene.queue_free()
+	await get_tree().process_frame
+	get_window().size = window_before
+
+
+## A combat scene in a window of `size`, against the pikeman, the acolyte and the shade. The game
+## stretches its 1920 by 1080 canvas to the window, so a smaller window changes no placed rect.
+func _combat_scene_in(size: Vector2i, seed_value: int) -> Control:
+	get_window().size = size
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), seed_value)
+	RunManager.pending_enemies.clear()
+	RunManager.pending_enemies.append(EnemyPool.corrupted_pikeman())
+	RunManager.pending_enemies.append(EnemyPool.prophets_acolyte())
+	RunManager.pending_enemies.append(EnemyPool.realm_shade())
+	var scene: Control = load("res://scenes/combat/combat_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	for i in 4:
+		await get_tree().process_frame
+	return scene
+
+
+func _enemy_move(move_name: String, intent: EnemyMove.IntentType, effects: Array) -> EnemyMove:
+	return EnemyPool._move(move_name, intent, effects, 1.0)
+
+
+## The number on an intent is what a real hit takes off the player, with Block at 0, for each of
+## these set-ups; a Champion's Favour is not a number and is left out.
+func _test_intent_numbers(scene: Control, foe: EnemyCombatState) -> void:
+	var eng: CombatEngine = scene.combat_engine
+	var player := eng.player_stats
+	var label: Label = scene.enemy_nodes[foe].get_child(0).get_node("IntentRow/Intent")
+	# name, the enemy's Strength, the enemy's Weak, your Vulnerable, the Scabbard's guard, your Intangible
+	var setups: Array = [
+		["no modifier", 0, 0, 0, 0, 0],
+		["the enemy's Strength", 3, 0, 0, 0, 0],
+		["the enemy's Weak", 0, 1, 0, 0, 0],
+		["your Vulnerable", 0, 0, 2, 0, 0],
+		["the Scabbard", 0, 0, 0, 2, 0],
+		["your Intangible", 0, 0, 0, 0, 1],
+		["Strength, Weak and Vulnerable together", 3, 1, 1, 0, 0],
+		["Vulnerable and the Scabbard", 0, 0, 1, 2, 0],
+		["Vulnerable, the Scabbard and Intangible", 0, 0, 1, 2, 1],
+	]
+	var all_match := true
+	for setup in setups:
+		for hits in [1, 3]:
+			foe.stats.statuses.clear()
+			player.statuses.clear()
+			eng._scabbard_guard = 0
+			if setup[1] > 0:
+				foe.stats.apply_status(StatusEffects.STRENGTH, setup[1])
+			if setup[2] > 0:
+				foe.stats.apply_status(StatusEffects.WEAK, setup[2])
+			if setup[3] > 0:
+				player.apply_status(StatusEffects.VULNERABLE, setup[3])
+			eng._scabbard_guard = setup[4]
+			if setup[5] > 0:
+				player.apply_status(StatusEffects.INTANGIBLE, setup[5])
+			var effect := EnemyPool._dmg_x(6, hits)
+			foe.current_intent = _enemy_move("Cut", EnemyMove.IntentType.ATTACK, [effect])
+			scene._update_enemy_panel(foe)
+			var hp := player.current_hp
+			var block := player.block
+			player.block = 0
+			var per_hit := 0
+			var total := 0
+			for i in hits:
+				var before := player.current_hp
+				eng.deal_damage(player, effect.value, foe.stats, 0)
+				var lost := before - player.current_hp
+				per_hit = lost if i == 0 else per_hit
+				total += lost
+			player.current_hp = hp
+			player.block = block
+			var glyph: String = scene._stage_glyph("⚔")
+			var expected := ""
+			if hits > 1:
+				expected = (" %d [%d]×%d (%d)" % [6, per_hit, hits, total]) if per_hit != 6 else (" %d×%d (%d)" % [6, hits, total])
+			else:
+				expected = (" %d [%d]" % [6, per_hit]) if per_hit != 6 else " %d" % 6
+			expected = (glyph + expected).strip_edges()
+			if label.text != expected or eng.intent_hit_on_player(effect, foe.stats) != per_hit:
+				all_match = false
+				print("    intent number differs under %s, %d hits: shows '%s', expected '%s', function %d, landed %d" % [
+					setup[0], hits, label.text, expected, eng.intent_hit_on_player(effect, foe.stats), per_hit])
+	_check("the intent's number, per hit and in all, is what a real hit takes off you under every set-up above", all_match)
+	foe.stats.statuses.clear()
+	player.statuses.clear()
+	eng._scabbard_guard = 0
+	await get_tree().process_frame
 
 
 ## Caedmon's phase change is restaged, and the fight is held for it (decided 10 Nov): from

@@ -814,6 +814,27 @@ func current_x() -> int:
 	return _current_x
 
 
+## What a blow of `amount` comes to once it is past Strength, Weak and Vulnerable: Excalibur's
+## Scabbard takes its points off an enemy's blow on the player, after every modifier and never from a
+## cost the player paid themselves, then Intangible clamps any single blow to 1 (Emo Hybrid's "Slip
+## the Tide" uses it for a deliberately defensive turn). deal_damage ends here, and an enemy's
+## intent reads it too, so the number shown and the number landed are one function.
+func blow_after_modifiers(amount: int, target: CombatantStats, source: CombatantStats) -> int:
+	if _scabbard_guard > 0 and target == player_stats and source != null \
+			and source != player_stats and amount > 0:
+		amount = maxi(0, amount - _scabbard_guard)
+	if amount > 0 and target.has_status(StatusEffects.INTANGIBLE):
+		amount = 1
+	return amount
+
+
+## The damage one hit of an enemy's `effect` would land on the player now, before Block: the
+## enemy's Strength and Weak, the player's Vulnerable, the Scabbard, Intangible. A Champion's Favour
+## is not a number (it turns the next blow whole) and is left out.
+func intent_hit_on_player(effect: DamageEffect, source: CombatantStats) -> int:
+	return blow_after_modifiers(effect.modified_value(source, player_stats), player_stats, source)
+
+
 func deal_damage(target: CombatantStats, base_amount: int,
 		source: CombatantStats = null, pierce: int = 0) -> void:
 	var amount = base_amount
@@ -854,18 +875,7 @@ func deal_damage(target: CombatantStats, base_amount: int,
 	if target.has_status(StatusEffects.VULNERABLE):
 		amount = int(amount * 1.5)
 
-	amount = maxi(0, amount)
-
-	# Excalibur's Scabbard: an enemy's blow on the player lands for a little less. After every
-	# modifier, so it is the last point off the hit, and never on a cost the player paid themselves.
-	if _scabbard_guard > 0 and target == player_stats and source != null \
-			and source != player_stats and amount > 0:
-		amount = maxi(0, amount - _scabbard_guard)
-
-	# Intangible clamps any single damage source to 1. Emo Hybrid's "Slip the Tide"
-	# uses this for a deliberately defensive turn skip.
-	if amount > 0 and target.has_status(StatusEffects.INTANGIBLE):
-		amount = 1
+	amount = blow_after_modifiers(maxi(0, amount), target, source)
 
 	# A Champion's Favour: the next blow that would land on the player does not. Only an enemy's
 	# attack can be turned (self-inflicted costs never come through here), and the favour is
