@@ -119,6 +119,16 @@ func can_hurry() -> bool:
 	return hurriable and _age >= HURRY_AFTER
 
 
+## The flourish's own time since it began, in seconds.
+func age() -> float:
+	return _age
+
+
+## Moves the clock forward to `seconds`, never back; the checks use it to reach the hurry point without waiting.
+func advance_to(seconds: float) -> void:
+	_age = maxf(_age, seconds)
+
+
 # ============================================================
 # THE REWRITE
 # ============================================================

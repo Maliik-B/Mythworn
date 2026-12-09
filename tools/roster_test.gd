@@ -5229,7 +5229,7 @@ func _test_map_flourish() -> void:
 	click.pressed = true
 	scene._input(click)
 	_check("a click in the grace does not skip the flourish", scene._flourish != null)
-	scene._flourish._age = MapFlourish.HURRY_AFTER
+	scene._flourish.advance_to(MapFlourish.HURRY_AFTER)
 	scene._input(click)
 	_check("a click after the grace does not skip the pledge's first showing", scene._flourish != null)
 	# One move: the view climbs the map, with no zoom and no sideways pan, and every changed node
@@ -5247,9 +5247,9 @@ func _test_map_flourish() -> void:
 	var climbed := false
 	var flat := true
 	# The span is 1.6 seconds of the flourish's own time from here (its age), not of the clock.
-	var span_end: float = fl._age + 1.6
+	var span_end: float = fl.age() + 1.6
 	var cap := Time.get_ticks_msec() + WAIT_CAP_MSEC
-	while scene._flourish != null and scene._flourish._age < span_end and Time.get_ticks_msec() < cap:
+	while scene._flourish != null and scene._flourish.age() < span_end and Time.get_ticks_msec() < cap:
 		await get_tree().process_frame
 		climbed = climbed or scene.map_canvas.position.y > 1.0
 		flat = flat and scene.map_canvas.scale == Vector2.ONE and scene.map_canvas.position.x == 0.0
@@ -5260,7 +5260,7 @@ func _test_map_flourish() -> void:
 	for i in 3:
 		await get_tree().process_frame
 	_check("the rewrite replays", scene._flourish != null)
-	scene._flourish._age = MapFlourish.HURRY_AFTER
+	scene._flourish.advance_to(MapFlourish.HURRY_AFTER)
 	scene._input(click)
 	_check("a click after the grace hurries the replay", scene._flourish == null)
 	_check("the hurrying click is used up", get_viewport().is_input_handled())
@@ -5301,9 +5301,9 @@ func _test_map_flourish() -> void:
 	var head_seen := true
 	var inked := false
 	# The span is 1.2 seconds of the flourish's own time from here (its age), not of the clock.
-	var mark_end: float = scene._flourish._age + 1.2
+	var mark_end: float = scene._flourish.age() + 1.2
 	var mark_cap := Time.get_ticks_msec() + WAIT_CAP_MSEC
-	while scene._flourish != null and scene._flourish._age < mark_end and Time.get_ticks_msec() < mark_cap:
+	while scene._flourish != null and scene._flourish.age() < mark_end and Time.get_ticks_msec() < mark_cap:
 		await get_tree().process_frame
 		if scene._flourish == null:
 			break
