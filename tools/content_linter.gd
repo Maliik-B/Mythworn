@@ -162,7 +162,7 @@ func _gather() -> Dictionary:
 	for path in texts:
 		var t2: String = texts[path]
 		if path == EVENT_SCENE:
-			t2 = _without_span(t2, "func _build_special_event(", "\nfunc ", "\n\nfunc ")
+			t2 = _without_span(t2, "func _build_special_event(")
 		for id in special_ids:
 			uses[id] += t2.count("&\"%s\"" % id)
 	w["special_uses"] = uses
@@ -309,31 +309,34 @@ func _regex_all_texts(texts: Dictionary, pattern: String) -> Array:
 	return out
 
 
+## Where the function whose text begins before `from` ends: the next line that starts at column 0
+## with `func`, `static func` or an annotation (a blank line or a comment above it does not
+## matter), or the end of the source. How a body is indented never ends it.
+func _func_end(source: String, from: int) -> int:
+	var re := RegEx.new()
+	re.compile("(?m)^(?:static[ \\t]+func|func|@)")
+	var m := re.search(source, from)
+	return m.get_start() if m != null else source.length()
+
+
 ## The text of source with the span from `start` to the next top-level func removed.
-func _without_span(source: String, start: String, _end_a: String, _end_b: String) -> String:
+func _without_span(source: String, start: String) -> String:
 	var i := source.find(start)
 	if i < 0:
 		return source
-	var j := source.find("\nfunc ", i + start.length())
-	if j < 0:
-		j = source.length()
+	var j := _func_end(source, i + start.length())
 	return source.substr(0, i) + source.substr(j)
 
 
-## The ids on the arms of the first match statement in the named function: `\t\t&"x":` lines.
+## The ids on the arms of the first match statement in the named function: `&"x":` lines, indented
+## with tabs or spaces.
 func _match_arms(source: String, func_start: String) -> Array:
 	var i := source.find(func_start)
 	if i < 0:
 		return []
-	var j := source.find("\nfunc ", i + func_start.length())
-	var k := source.find("\nstatic func ", i + func_start.length())
-	if j < 0 or (k >= 0 and k < j):
-		j = k
-	if j < 0:
-		j = source.length()
-	var body := source.substr(i, j - i)
+	var body := source.substr(i, _func_end(source, i + func_start.length()) - i)
 	var out: Array = []
-	for id in _regex_all(body, "(?m)^\\t+&\"(\\w+)\":", 1):
+	for id in _regex_all(body, "(?m)^[ \\t]+&\"(\\w+)\":", 1):
 		out.append(id)
 	return out
 
@@ -970,6 +973,42 @@ func _self_test(w: Dictionary) -> void:
 		var ok: bool = found.size() > base_count
 		print("  %s sees its seeded bug: %s" % ["PASS" if ok else "FAIL", rule])
 		if not ok:
+			_self_fails += 1
+	_self_test_scans()
+
+
+## A small source with two arms in `pick`, a function with an arm after a blank line and a static
+## one, then a function behind an annotation, its body indented with `pad`.
+func _scan_sample(pad: String) -> String:
+	var rows: Array[String] = [
+		"func first(x):", pad + "match x:", pad + pad + "&\"alpha\":", pad + pad + pad + "pass",
+		pad + pad + "&\"beta\":", pad + pad + pad + "pass",
+		"", "static func second(x):", pad + "match x:", pad + pad + "&\"gamma\":", pad + pad + pad + "pass",
+		"", "@warning_ignore(\"unused_parameter\")", "func third(x):", pad + "match x:",
+		pad + pad + "&\"delta\":", pad + pad + pad + "pass", ""]
+	return "\n".join(rows)
+
+
+## The source scans read a function's arms the same whether its lines are indented with tabs or
+## spaces, and stop at the next function however that one is written.
+func _self_test_scans() -> void:
+	for pad in ["\t", "    "]:
+		var kind := "tabs" if pad == "\t" else "spaces"
+		var src := _scan_sample(pad)
+		var cases: Array = [
+			["arms of a function before a static function", _match_arms(src, "func first("), ["alpha", "beta"]],
+			["arms of a static function", _match_arms(src, "static func second("), ["gamma"]],
+			["arms of a function behind an annotation", _match_arms(src, "func third("), ["delta"]],
+		]
+		for c in cases:
+			var ok: bool = c[1] == c[2]
+			print("  %s the source scans read %s: %s" % ["PASS" if ok else "FAIL", kind, c[0]])
+			if not ok:
+				_self_fails += 1
+		var cut := _without_span(src, "func first(")
+		var cut_ok: bool = not cut.contains("alpha") and cut.contains("gamma") and cut.contains("delta")
+		print("  %s the source scans read %s: a span ends at the next function" % ["PASS" if cut_ok else "FAIL", kind])
+		if not cut_ok:
 			_self_fails += 1
 
 
