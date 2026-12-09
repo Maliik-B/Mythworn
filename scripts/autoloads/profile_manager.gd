@@ -20,8 +20,9 @@ const SECTION_SETTINGS := "settings"
 ## one-time cutscene the demo tracks. Later sequences add more ids alongside it.
 const CUTSCENE_INTRO: StringName = &"fable_intro"
 
-## The file the profile is read from and written to; a check points it at a file of its own.
-var path := SAVE_PATH
+## The file the profile is read from and written to; a check points it at a file of its own, and a
+## windowed run that is not the player's own game starts on one under user://dev/ (RunSave.dev_dir_for).
+var path := _start_path()
 
 ## Ids of one-time cutscenes the player has already seen (id -> true).
 var _seen_cutscenes: Dictionary = {}
@@ -57,6 +58,11 @@ func load_profile() -> void:
 	sfx_volume = float(cfg.get_value(SECTION_SETTINGS, "sfx_volume", 100.0))
 	fullscreen = bool(cfg.get_value(SECTION_SETTINGS, "fullscreen", false))
 	screen_shake = bool(cfg.get_value(SECTION_SETTINGS, "screen_shake", true))
+
+
+static func _start_path() -> String:
+	var dir := RunSave.runtime_dev_dir()
+	return SAVE_PATH if dir == "" else dir + "/profile.cfg"
 
 
 ## True in a headless run of the game's tools, which never write the player's own profile.

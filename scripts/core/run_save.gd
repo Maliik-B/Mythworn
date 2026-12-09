@@ -18,8 +18,14 @@ const CHARACTER_ID := "emo_hybrid"
 
 enum Status { NONE, OK, CORRUPT, OTHER_VERSION }
 
-## Where the save lives. The roster test points it at a file of its own.
-static var path := DEFAULT_PATH
+## The folder this run was moved to, decided once (runtime_dev_dir); declared first, since the path's
+## own initialiser reads them.
+static var _dev_dir := ""
+static var _dev_dir_decided := false
+
+## Where the save lives. The roster test points it at a file of its own; a windowed run that is not
+## the player's own game starts on a file of its own under user://dev/ (see dev_dir_for).
+static var path := _start_path()
 
 ## Why a write can fail, as far as the engine can tell. Godot gives one error for a folder it may not
 ## write in, a file another program holds and a file set to read-only, so the step that failed and the
@@ -152,6 +158,58 @@ static func fault_line(fault: Fault) -> String:
 		Fault.READ_ONLY:
 			return "Your last save is set to read-only, so it could not be replaced."
 	return "The game could not tell why."
+
+
+## Which folder under user:// a run keeps its own save and profile in, or "" for the player's own
+## files. Only a run from source (an editor build) is ever moved, and a headless run never is, since
+## the hold on the default paths already keeps the game's tools off the player's files. A run is the
+## player's game when it opens the project's main scene from the main checkout; a scene opened
+## directly (a tool, a scratch scene, the editor's run of the current scene) or any run from a linked
+## git worktree (its .git is a file) is not, and gets user://dev/<checkout folder>.
+static func dev_dir_for(scene_arg: String, main_scene: String, git_is_file: bool, headless: bool, editor_build: bool, checkout: String) -> String:
+	if headless or not editor_build or checkout == "":
+		return ""
+	var own_scene := scene_arg != "" and scene_arg != main_scene
+	if git_is_file or own_scene:
+		return "user://dev/" + checkout
+	return ""
+
+
+## The dev folder for this run (made, and named once in the log), or "" for the player's own files.
+## Decided once, before the first read or write, from the command line, the project's main scene and
+## whether the project's .git is a file.
+static func runtime_dev_dir() -> String:
+	if _dev_dir_decided:
+		return _dev_dir
+	_dev_dir_decided = true
+	var scene_arg := ""
+	for a in OS.get_cmdline_args():
+		if a.ends_with(".tscn") or a.ends_with(".scn") or a.begins_with("uid://"):
+			scene_arg = _scene_path(a)
+			break
+	var git_is_file := FileAccess.file_exists("res://.git") and not DirAccess.dir_exists_absolute(ProjectSettings.globalize_path("res://.git"))
+	var checkout := ProjectSettings.globalize_path("res://").trim_suffix("/").get_file()
+	var main_scene := _scene_path(str(ProjectSettings.get_setting("application/run/main_scene", "")))
+	_dev_dir = dev_dir_for(scene_arg, main_scene, git_is_file, DisplayServer.get_name() == "headless", OS.has_feature("editor"), checkout)
+	if _dev_dir != "":
+		DirAccess.make_dir_recursive_absolute(_dev_dir)
+		print("This run keeps its save and profile in %s, apart from the player's own." % _dev_dir)
+	return _dev_dir
+
+
+## A scene as the project names it: a res:// path, whether it came as a uid, a relative path or a full one.
+static func _scene_path(scene: String) -> String:
+	if scene == "":
+		return ""
+	if scene.begins_with("uid://"):
+		var id := ResourceUID.text_to_id(scene)
+		return ResourceUID.get_id_path(id) if ResourceUID.has_id(id) else scene
+	return ProjectSettings.localize_path(scene)
+
+
+static func _start_path() -> String:
+	var dir := runtime_dev_dir()
+	return DEFAULT_PATH if dir == "" else dir + "/run.cfg"
 
 
 ## True in a headless run of the game's tools, which never write the player's own save.

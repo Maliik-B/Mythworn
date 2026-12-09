@@ -89,6 +89,7 @@ func _ready() -> void:
 	_test_vn_data()
 	_test_profile_intro()
 	_test_tools_keep_off_the_players_files()
+	_test_dev_runs_save_apart()
 	await _test_vn_setting_lines()
 	await _test_entry_trade()
 	_test_boss_reward()
@@ -2265,6 +2266,34 @@ func _test_tools_keep_off_the_players_files() -> void:
 	ProfileManager.path = ProfileManager.SAVE_PATH
 	DirAccess.remove_absolute(PROFILE_TEST_PATH)
 	_check("a test path's profile is not held, and a setter writes it", profile_not_held and written)
+
+
+## A windowed run that is not the player's own game keeps its run save and profile apart: the one
+## decision, over every case, without launching anything.
+func _test_dev_runs_save_apart() -> void:
+	var main := "res://scenes/splash/splash_scene.tscn"
+	var tool := "res://tools/shot_scene.tscn"
+	var apart := "user://dev/Fable-f9c"
+	_check("an exported build keeps the player's own files, whatever scene it opens",
+		RunSave.dev_dir_for(tool, main, true, false, false, "Fable-f9c") == "")
+	_check("the main checkout's full game keeps the player's own files",
+		RunSave.dev_dir_for("", main, false, false, true, "Fable") == "")
+	_check("the main checkout's full game opened by its main scene's path keeps the player's own files",
+		RunSave.dev_dir_for(main, main, false, false, true, "Fable") == "")
+	_check("a tool scene in the main checkout keeps its files apart, under the checkout's folder name",
+		RunSave.dev_dir_for(tool, main, false, false, true, "Fable") == "user://dev/Fable")
+	_check("the editor's run of a scene other than the main scene keeps its files apart",
+		RunSave.dev_dir_for("res://scenes/map/map_scene.tscn", main, false, false, true, "Fable") == "user://dev/Fable")
+	_check("a linked worktree's full game keeps its files apart",
+		RunSave.dev_dir_for("", main, true, false, true, "Fable-f9c") == apart)
+	_check("a linked worktree's tool scene keeps its files apart",
+		RunSave.dev_dir_for(tool, main, true, false, true, "Fable-f9c") == apart)
+	_check("a headless run keeps to the hold on the player's paths in the main checkout and in a worktree",
+		RunSave.dev_dir_for(tool, main, false, true, true, "Fable") == ""
+		and RunSave.dev_dir_for("", main, true, true, true, "Fable-f9c") == "")
+	_check("the suite's own run, headless from a worktree, is on the player's paths under the hold",
+		RunSave.path == RunSave.DEFAULT_PATH and ProfileManager.SAVE_PATH == "user://profile.cfg"
+		and RunSave.runtime_dev_dir() == "")
 
 
 ## What the player's own run save, its temporary file and profile hold right now: whether each exists and
