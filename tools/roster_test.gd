@@ -115,6 +115,7 @@ func _ready() -> void:
 	_test_area_passion_counts_every_enemy_struck()
 	_test_harness_policy_decides()
 	await _test_map_flourish()
+	await _test_map_backdrop()
 	await _test_restage_holds()
 	await _test_r5b_fixes()
 	await _test_map_key()
@@ -5222,6 +5223,37 @@ func _test_map_node_looks() -> void:
 	_check("a crossing wears the realm it opens on over the node it sits on, and has no name",
 		crossing.look() == MapNode.CROSSING_LOOKS[MapGenerator.CROSSING_REALM]
 		and crossing.look()["name"] == "" and crossing.look()["unnamed"] and crossing.look()["landmark"])
+
+
+## The map's background colour is the window's clear colour, not an opaque full-screen layer filled
+## over it: the layers under the horizon are the motif and the dawn glow, both translucent, and the
+## clear colour goes back to what it was when the map leaves the tree.
+func _test_map_backdrop() -> void:
+	print("-- Map backdrop --")
+	NodeFace.prime_for_map()
+	if not NodeFace.is_settled():
+		await NodeFace.settled
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 424242)
+	var before: Color = RenderingServer.get_default_clear_color()
+	var scene = load("res://scenes/map/map_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	var accent: Color = RunManager.get_current_realm().get_accent_for_act(RunManager.current_act)
+	var want: Color = Color(0.07, 0.06, 0.15).lerp(accent, 0.14).darkened(0.45)
+	_check("the map's background colour is the clear colour", RenderingServer.get_default_clear_color() == want)
+	var opaque_fills := 0
+	var layers_under_horizon := 0
+	for child in scene.get_children():
+		if child is TextureRect:
+			break
+		if child is ColorRect:
+			layers_under_horizon += 1
+			if child.material == null and child.color.a >= 1.0:
+				opaque_fills += 1
+	_check("no opaque full-screen fill sits under the motif", opaque_fills == 0)
+	_check("Camelot's map draws only its motif and its dawn glow under the horizon", layers_under_horizon == 2)
+	get_tree().root.remove_child(scene)
+	scene.free()
+	_check("the clear colour goes back when the map leaves", RenderingServer.get_default_clear_color() == before)
 
 
 ## The map's flourishes are presentation: however one ends, the map is left at rest, showing what the

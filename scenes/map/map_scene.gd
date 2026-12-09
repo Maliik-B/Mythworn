@@ -76,6 +76,16 @@ var _save_notice_tween: Tween = null
 const SAVE_FAILED_LINE := "Your run could not be saved. Closing the game now would lose what you have done since the last save."
 const SAVE_FAILED_HOLD := 6.0
 
+var _saved_clear_color := Color(0.3, 0.3, 0.3)  # the window's clear colour before the map set its own
+var _clear_color_held := false
+
+
+func _exit_tree() -> void:
+	if _clear_color_held:
+		_clear_color_held = false
+		RenderingServer.set_default_clear_color(_saved_clear_color)
+
+
 func _ready() -> void:
 	# A map opened before the splash and the title could measure its glyphs (a direct launch, a
 	# capture) waits the two frames here, so no glyph is ever seen moving into its place.
@@ -891,10 +901,11 @@ func _build_ui() -> void:
 	# Base background: neutral dark mixed lightly with the realm accent.
 	# Subtle enough that gameplay nodes stay readable, distinct enough that
 	# you know which realm you're in at a glance.
-	var bg = ColorRect.new()
-	bg.color = Color(0.07, 0.06, 0.15).lerp(accent, 0.14).darkened(0.45)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	# The viewport's clear colour carries it, so no opaque full-screen layer is filled over a
+	# clear that already ran; the scene puts the old colour back when it leaves the tree.
+	_saved_clear_color = RenderingServer.get_default_clear_color()
+	_clear_color_held = true
+	RenderingServer.set_default_clear_color(Color(0.07, 0.06, 0.15).lerp(accent, 0.14).darkened(0.45))
 
 	# Realm motif overlay: drawn by a shader so it scales cleanly and needs
 	# no image assets. Patterns differ per visual style.
