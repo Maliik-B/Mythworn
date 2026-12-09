@@ -21,6 +21,42 @@ const EVENT_SCENE := "res://scenes/event/event_scene.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
+## What the gather must have found, so a gather that found nothing (a renamed function, a moved
+## file) fails loudly instead of passing every rule over empty lists. Each list the rules read:
+## its plain name, and one or two ids that exist in the game today. An anchor that is renamed or
+## removed on purpose is changed here in the same commit.
+const ANCHORS := {
+	"titles": ["titles", ["king_of_camelot", "peoples_champion"]],
+	"events": ["events (the pool, the special builders and the record sites)",
+		["special:sword_in_stone", "special:reliquary_struck"]],
+	"special_ids": ["special event ids in _build_special_event", ["sword_in_stone", "master_of_game"]],
+	"special_refs": ["special event references written as literals", ["reliquary_struck", "room_that_isnt"]],
+	"wake_options": ["dormant relics at the record sites", ["A Plain Shield"]],
+	"pool_event_funcs": ["event builders in the event pool", ["_scriptorium", "_the_tourney"]],
+	"pool_event_appended": ["events appended to the pool", ["_scriptorium", "_reliquary"]],
+	"pool_event_scene_calls": ["event builders the event scene calls", ["_reliquary"]],
+	"combat_keys_known": ["event fight keys in the event scene", ["sword_guardian", "barrow_warden"]],
+	"boons_known": ["combat boons the engine applies", ["wandering_vigor"]],
+	"relics": ["relics", ["Excalibur", "The Oath-Ring"]],
+	"consumables": ["consumables", ["traveller_salve", "poisoned_chalice"]],
+	"consumable_arms": ["consumable arms in get_consumable", ["traveller_salve", "poisoned_chalice"]],
+	"consumable_literals": ["consumables named in code", ["traveller_salve", "writ"]],
+	"shop_consumables": ["consumables a shop may stock", ["traveller_salve"]],
+	"pets": ["pets", ["hound", "ferret"]],
+	"card_names": ["cards in the pools", ["Tidal Strike", "Inner Fire"]],
+	"memory_ids": ["memory cards", ["house_that_was"]],
+	"memory_arms": ["memory card arms in get_memory_card", ["house_that_was"]],
+	"curse_arms": ["curse arms in get_curse_card", ["clinging_grief"]],
+	"card_build_arms": ["card arms in build_card", ["inner_fire"]],
+	"add_effects": ["add-a-card effects on cards and enemy moves", ["card:Inner Fire"]],
+	"quests_completed": ["quests completed in code", ["raiders", "campfire"]],
+	"quests_armed_literal": ["quests armed in code", ["campfire"]],
+	"title_awards_literal": ["titles awarded in code", ["peoples_champion"]],
+	"enemy_names": ["enemies linted", ["Sir Caedmon", "The Beast at the Stone"]],
+	"compose_arms": ["encounter arms in _compose", ["knight_solo"]],
+	"node_looks": ["map node looks", ["Combat"]],
+	"strings": ["authored strings", []],
+}
 
 ## Findings the linter reports and records here. Key = "<rule>: <finding>", value = why it
 ## stands. The two memory cards are authored but their sources, boss
@@ -41,6 +77,9 @@ func _ready() -> void:
 	print("\n== Content linter ==")
 	_setup_run_state()
 	var world := _gather()
+	print("-- gather: what was found --")
+	for line in _gather_summary(world):
+		print("  " + line)
 	var results := _run_rules(world)
 	for rule in results:
 		var found: Array = results[rule]
@@ -284,6 +323,17 @@ func _gather() -> Dictionary:
 
 	# --- authored text (em dashes) ---
 	w["strings"] = _authored_strings(events, relics, cons, pets)
+
+	# --- what the registries themselves hold, read apart from the loops above, for the gather proof ---
+	w["registry_sizes"] = {
+		"pool events": EventPool._build_pool().size(),
+		"titles": TitlePool.get_all_titles().size(),
+		"consumables": ConsumablePool.all_ids().size(),
+		"pets": PetPool.all_ids().size(),
+		"relics": RelicPool._build_pool().size() + RelicPool._build_quest_pool().size() \
+			+ RelicPool._build_bram_pool().size() + RelicPool._build_neve_pool().size() \
+			+ RelicPool._build_woken_pool().size(),
+	}
 	return w
 
 
@@ -607,6 +657,7 @@ func _run_rules(w: Dictionary) -> Dictionary:
 	out["card names are unique across the pools that share a name space"] = _rule_card_names(w)
 	out["authored text has no em dash"] = _rule_em_dash(w)
 	out["the linter meets every enemy the pool defines and the game can field"] = _rule_enemies_met(w)
+	out["the gather found the game's content"] = _rule_gather_proof(w)
 	return out
 
 
@@ -960,6 +1011,82 @@ func _rule_enemies_met(w: Dictionary) -> Array:
 	return out
 
 
+## The names a gathered list holds, for the gather proof: an array's strings, a record's source,
+## name, key or place, a pair's second item, a dictionary's keys, or every card name in the pools.
+func _members(w: Dictionary, key: String) -> Array:
+	var v = w.get(key, [])
+	var out: Array = []
+	if key == "card_names":
+		for pool_name in v:
+			out.append_array(v[pool_name])
+	elif v is Dictionary:
+		for k in v:
+			out.append(String(k))
+	elif v is Array:
+		for x in v:
+			if x is Dictionary:
+				out.append(String(x.get("source", x.get("name", x.get("key", x.get("where", ""))))))
+			elif x is Array:
+				out.append(str(x[1]) if x.size() > 1 else "")
+			else:
+				out.append(str(x))
+	return out
+
+
+## The gather's own proof: every list the rules read holds something, holds its anchors, and agrees
+## with the count the registry gives for it, so a gather that found nothing is a finding.
+func _rule_gather_proof(w: Dictionary) -> Array:
+	var out: Array = []
+	for key in ANCHORS:
+		var label: String = ANCHORS[key][0]
+		var have := _members(w, key)
+		if have.is_empty():
+			out.append("the gather found no %s" % label)
+			continue
+		for anchor in ANCHORS[key][1]:
+			if not have.has(anchor):
+				out.append("the gather did not find '%s' among the %s" % [anchor, label])
+	for pool_name in w["card_names"]:
+		if w["card_names"][pool_name].is_empty():
+			out.append("the gather found no cards in the %s pool" % pool_name)
+	var sizes: Dictionary = w["registry_sizes"]
+	var pool_events := 0
+	var special_events := 0
+	for e in w["events"]:
+		if String(e["source"]).begins_with("pool:"):
+			pool_events += 1
+		elif String(e["source"]).begins_with("special:"):
+			special_events += 1
+	var counts: Array = [
+		["pool events", pool_events, sizes["pool events"]],
+		["event builders appended to the pool", w["pool_event_appended"].size(), sizes["pool events"]],
+		["special events built, one for each id in _build_special_event", special_events, w["special_ids"].size()],
+		["titles", w["titles"].size(), sizes["titles"]],
+		["consumables", w["consumables"].size(), sizes["consumables"]],
+		["consumable arms in get_consumable", w["consumable_arms"].size(), sizes["consumables"]],
+		["pets", w["pets"].size(), sizes["pets"]],
+		["relics", w["relics"].size(), sizes["relics"]],
+		["maps generated", w["maps"].get("count", 0), MAP_SEEDS],
+	]
+	for c in counts:
+		if c[1] != c[2]:
+			out.append("the gather found %d %s, and the game has %d" % [c[1], c[0], c[2]])
+	if not w["maps"].get("seated_ids", []).has("master_of_game"):
+		out.append("the map survey seated no huntsman, 'master_of_game'")
+	return out
+
+
+## One line for each list the gather found, with its count, for the log.
+func _gather_summary(w: Dictionary) -> Array:
+	var out: Array = []
+	for key in ANCHORS:
+		out.append("%s: %d" % [ANCHORS[key][0], _members(w, key).size()])
+	out.append("maps generated: %d (the survey's seated nodes: %d kinds)" % [
+		w["maps"].get("count", 0), w["maps"].get("seated_ids", []).size()])
+	out.append("registry sizes: %s" % str(w["registry_sizes"]))
+	return out
+
+
 func _rule_em_dash(w: Dictionary) -> Array:
 	var out: Array = []
 	for pair in w["strings"]:
@@ -1052,6 +1179,58 @@ func _self_test(w: Dictionary) -> void:
 		if not ok:
 			_self_fails += 1
 	_self_test_scans()
+	_self_test_gather(w)
+
+
+## The gather proof sees a gather that found nothing: each list emptied in turn, each anchor
+## removed in turn, a registry count that disagrees, and no maps.
+func _self_test_gather(w: Dictionary) -> void:
+	var base := _rule_gather_proof(w).size()
+	var emptied := 0
+	var anchored := 0
+	for key in ANCHORS:
+		var x := _deep(w)
+		x[key].clear()
+		if _rule_gather_proof(x).size() > base:
+			emptied += 1
+		else:
+			print("  FAIL the gather proof does not see an empty list: %s" % ANCHORS[key][0])
+			_self_fails += 1
+		for anchor in ANCHORS[key][1]:
+			var y := _deep(w)
+			_drop_member(y, key, anchor)
+			if _rule_gather_proof(y).size() > base:
+				anchored += 1
+			else:
+				print("  FAIL the gather proof does not see '%s' missing from the %s" % [anchor, ANCHORS[key][0]])
+				_self_fails += 1
+	print("  PASS the gather proof sees an emptied list, for each of %d lists" % emptied)
+	print("  PASS the gather proof sees a missing anchor, for each of %d anchors" % anchored)
+	var cases: Array = [
+		["a registry holding more titles than the gather found", func(x): x["registry_sizes"]["titles"] += 1],
+		["a registry holding more pool events than the source names", func(x): x["registry_sizes"]["pool events"] += 1],
+		["a registry holding more relics than the gather found", func(x): x["registry_sizes"]["relics"] += 1],
+		["a map survey that generated no maps", func(x): x["maps"]["count"] = 0],
+	]
+	for c in cases:
+		var z := _deep(w)
+		c[1].call(z)
+		var ok := _rule_gather_proof(z).size() > base
+		print("  %s the gather proof sees %s" % ["PASS" if ok else "FAIL", c[0]])
+		if not ok:
+			_self_fails += 1
+
+
+## Removes one name from a gathered list in a world copy, as the lists hold their names.
+func _drop_member(w: Dictionary, key: String, name: String) -> void:
+	var v = w[key]
+	if key == "card_names":
+		for pool_name in v:
+			v[pool_name] = v[pool_name].filter(func(n): return n != name)
+	elif v is Dictionary:
+		v.erase(name)
+	else:
+		w[key] = v.filter(func(x): return not _members({key: [x]}, key).has(name))
 
 
 ## A small source with two arms in `pick`, a function with an arm after a blank line and a static
