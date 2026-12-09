@@ -21,6 +21,7 @@ extends Node
 ## THE BAR. A single turn that deals more than Caedmon's first lifebar, or a fight that cannot be
 ## lost, or a turn that plays more than LOOP_CARDS cards, is a break. Everything under it is bounded.
 
+const ContentLinter := preload("res://tools/content_linter.gd")  # its static event-fight map
 const WALL_HP := 1000000
 const SIX_TURNS := 6
 const LOOP_CARDS := 25     # more cards in one turn than this is a loop
@@ -465,8 +466,8 @@ func _play_counting_sites() -> PackedStringArray:
 
 
 ## Every enemy the encounter tables can field, built the way the content linter builds them (each
-## table key once, at the first act's scale, no draw from the game's random stream), then the
-## event fights this hunt has always listed, each enemy once by name.
+## table key once, at the first act's scale, no draw from the game's random stream), then every
+## event fight the event scene starts, built by the linter's own map, each enemy once by name.
 func _all_enemies() -> Array:
 	var keys := EnemyPool.table_keys()
 	var groups: Array = []
@@ -476,10 +477,8 @@ func _all_enemies() -> Array:
 		groups.append([EnemyPool._elite(key, 1.0)])
 	for key in keys["bosses"]:
 		groups.append(EnemyPool._boss(key, 1.0))
-	groups.append(EnemyPool.get_sword_guardian())
-	groups.append(EnemyPool.get_raider_band())
-	groups.append(EnemyPool.get_barrow_warden())
-	groups.append([EnemyPool.the_shattered_choir()])
+	for key in ContentLinter.event_fight_keys():
+		groups.append(ContentLinter.event_fight(key))
 	var out: Array = []
 	var seen := {}
 	for group in groups:

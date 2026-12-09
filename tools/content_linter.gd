@@ -360,7 +360,7 @@ func _read_dir(dir: String, out: Dictionary) -> void:
 		_read_dir(dir + "/" + d, out)
 
 
-func _regex_all(text: String, pattern: String, group: int) -> Array:
+static func _regex_all(text: String, pattern: String, group: int) -> Array:
 	var re := RegEx.new()
 	re.compile(pattern)
 	var out: Array = []
@@ -381,7 +381,7 @@ func _regex_all_texts(texts: Dictionary, pattern: String) -> Array:
 ## Where the function whose text begins before `from` ends: the next line that starts at column 0
 ## with `func`, `static func` or an annotation (a blank line or a comment above it does not
 ## matter), or the end of the source. How a body is indented never ends it.
-func _func_end(source: String, from: int) -> int:
+static func _func_end(source: String, from: int) -> int:
 	var re := RegEx.new()
 	re.compile("(?m)^(?:static[ \\t]+func|func|@)")
 	var m := re.search(source, from)
@@ -399,7 +399,7 @@ func _without_span(source: String, start: String) -> String:
 
 ## The ids on the arms of the first match statement in the named function: `&"x":` lines (or
 ## `"x":` lines for a match on a String, with `prefix` empty), indented with tabs or spaces.
-func _match_arms(source: String, func_start: String, prefix := "&") -> Array:
+static func _match_arms(source: String, func_start: String, prefix := "&") -> Array:
 	var i := source.find(func_start)
 	if i < 0:
 		return []
@@ -479,7 +479,7 @@ func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
 			groups.append(EnemyPool._compose(key, 1.0))
 	var unbuilt: Array = []
 	for key in event_fight_keys:
-		var fight := _event_fight(key)
+		var fight := event_fight(key)
 		if fight.is_empty():
 			unbuilt.append(key)
 		groups.append(fight)
@@ -496,8 +496,8 @@ func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
 
 ## The enemies an event fight key starts, as _start_event_combat hands them to the combat (the
 ## act is 1 and the poisoned band's dose is the one a chalice carries). Empty for a key it does
-## not know.
-func _event_fight(key: String) -> Array:
+## not know. Static, so the gamebreak hunt meets the same fights the linter checks.
+static func event_fight(key: String) -> Array:
 	match key:
 		"sword_guardian":
 			return EnemyPool.get_sword_guardian()
@@ -514,6 +514,12 @@ func _event_fight(key: String) -> Array:
 		"barrow_warden":
 			return EnemyPool.get_barrow_warden()
 	return []
+
+
+## The event fight keys the event scene's _start_event_combat knows, gathered from the scene's own
+## text the way the linter gathers them, so a key added there reaches the hunt with no second list.
+static func event_fight_keys() -> Array:
+	return _match_arms(FileAccess.get_file_as_string(EVENT_SCENE), "func _start_event_combat(")
 
 
 ## Generates act-1 Camelot maps and records where the seated nodes landed. The crossing is switched
