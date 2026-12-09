@@ -87,7 +87,7 @@ func _build_ui() -> void:
 			"hp": 80,
 			"primary": "Magic",
 			"secondary": "Physical",
-			"cards": 9,
+			"cards": _create_emo_hybrid().starting_deck.size(),
 			"symbol": "E",
 			"portrait_bg": Color(0.25, 0.12, 0.35),
 			"portrait_border": Color(0.6, 0.3, 0.8),

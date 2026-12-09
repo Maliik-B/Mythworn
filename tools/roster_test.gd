@@ -93,6 +93,7 @@ func _ready() -> void:
 	_test_scene_argument_forms()
 	_test_pause_menu_settings()
 	await _test_vn_setting_lines()
+	await _test_character_select_deck_count()
 	await _test_entry_trade()
 	_test_boss_reward()
 	await _test_frozen_skips()
@@ -2404,6 +2405,26 @@ func _test_vn_setting_lines() -> void:
 	scene.queue_free()
 	await get_tree().process_frame
 	RunManager.pending_vn = null
+
+
+## The character select counts the starting deck it shows from the character the run is built
+## with, so the number on the card is the number the run deals.
+func _test_character_select_deck_count() -> void:
+	var scene: Control = load("res://scenes/character_select/character_select_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	var shown: Array[String] = []
+	var pending: Array[Node] = [scene]
+	while not pending.is_empty():
+		var node: Node = pending.pop_front()
+		if node is Label and (node as Label).text.begins_with("Starting Deck:"):
+			shown.append((node as Label).text)
+		pending.append_array(node.get_children())
+	var dealt := CharacterPool.build_emo_hybrid().starting_deck.size()
+	_check("the character select shows the starting deck the Emo Hybrid is dealt",
+		not shown.is_empty() and shown[0] == "Starting Deck: %d cards" % dealt)
+	scene.queue_free()
+	await get_tree().process_frame
 
 
 ## R4: each pledge says what it will change under its option, in the approved words, with
