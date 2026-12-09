@@ -75,9 +75,13 @@ var _flow := false  # --flow: add the PASSION FLOW section (a read: it draws fro
 
 # The pools a card reward draws from, by card name, for the flow's offer counts. Filled in _ready.
 var _pool_of := {}
+var _starter_names := {}  # the names of the keeper's starting deck, for the deck-at-the-boss count
 
 # Per-run scratch, reset in _walk_run.
 var _flow_offers: Array = []  # per card reward: {tier, offered: [pool, ...], picked: pool}
+var _flow_cards: Array = []  # per card reward or shop stock: {src, floor, offered: [rarity], taken: [rarity]}
+var _flow_floor := 0  # the node number being walked, for the rarity counts
+var _flow_boss_deck := {}  # the deck as the boss fight opens: school -> [count by rarity]
 var _hp_lost_total := 0
 var _consumables_used := 0
 var _fights: Array = []   # per combat: {node, won, turns, lost, passion}
@@ -216,6 +220,8 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 	_consumables_used = 0
 	_fights = []
 	_flow_offers = []
+	_flow_cards = []
+	_flow_boss_deck = {}
 	if pet_mode in ["hound", "hawk", "ferret"]:
 		RunManager.set_pet(StringName(pet_mode))
 	if relic != "":
@@ -241,10 +247,13 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 	for i in LAYOUT.size():
 		var node: String = LAYOUT[i]
 		var floor_num := i + 1
+		_flow_floor = floor_num
 		match node:
 			"combat", "elite", "boss":
 				if node == "boss":
 					boss_start_hp = RunManager.current_hp
+					if _flow:
+						_flow_boss_deck = _deck_by_school()
 					pet_at_boss = String(RunManager.pet_id)
 					for rel in RunManager.relics:
 						if rel.is_dormant():
@@ -456,6 +465,7 @@ func _draft_reward() -> void:
 	var best := _best_card(choices)
 	if _flow:
 		_note_offer(choices, best)
+		_note_rarity("reward", choices, [best] if best != null else [])
 	if best != null:
 		RunManager.add_card_to_deck(best)
 
@@ -535,6 +545,7 @@ func _shop_action() -> int:
 	var wares := CardPool.get_reward_choices(RngManager.loot_rng, 3)
 	wares.sort_custom(func(a, b): return _card_score(a) > _card_score(b))
 	var bought := 0
+	var taken: Array[CardData] = []
 	for w in wares:
 		if bought >= 2:
 			break
@@ -544,6 +555,9 @@ func _shop_action() -> int:
 			spent += price
 			RunManager.add_card_to_deck(w)
 			bought += 1
+			taken.append(w)
+	if _flow:
+		_note_rarity("shop", wares, taken)
 	return spent
 
 
@@ -851,11 +865,15 @@ func _report(a: Dictionary) -> void:
 
 const POOL_NAMES := ["primary", "secondary", "generic", "other"]
 const TIER_NAMES := ["Hollow", "Wavering", "Steady", "Inspired", "Blazing"]
+const BAND_NAMES := ["floors 1-5", "floors 6-10", "floors 11+"]
 
 
 ## Which pool each card name belongs to: the keeper's two schools, then the generic pool.
 func _index_pools() -> void:
 	_pool_of = {}
+	_starter_names = {}
+	for c in _character.starting_deck:
+		_starter_names[c.card_name] = true
 	for c in CardPool._build_generic_pool():
 		_pool_of[c.card_name] = "generic"
 	for c in _character.secondary_cards:
@@ -878,6 +896,79 @@ func _note_offer(choices: Array[CardData], picked: CardData) -> void:
 		"picked": _pool_name(picked) if picked != null else ""})
 
 
+## One card reward or shop stock as it was shown: the rarity of every card offered and of every card
+## taken. Read off cards already drawn; it draws nothing.
+func _note_rarity(src: String, offered: Array, taken: Array) -> void:
+	var o: Array = []
+	for c in offered:
+		o.append(int(c.rarity))
+	var t: Array = []
+	for c in taken:
+		t.append(int(c.rarity))
+	_flow_cards.append({"src": src, "floor": _flow_floor, "offered": o, "taken": t})
+
+
+## The deck as it stands, counted by school (the starting deck's cards by name, the rest by the pool
+## they come from) and then by rarity.
+func _deck_by_school() -> Dictionary:
+	var out := {}
+	for c in RunManager.current_deck:
+		var school := "starter" if _starter_names.has(c.card_name) else _pool_name(c)
+		if not out.has(school):
+			out[school] = [0, 0, 0, 0]
+		out[school][int(c.rarity)] += 1
+	return out
+
+
+## The floor band a node number falls in: 0 for floors 1 to 5, 1 for 6 to 10, 2 for 11 onward.
+func _band(floor_num: int) -> int:
+	return 0 if floor_num <= 5 else (1 if floor_num <= 10 else 2)
+
+
+## Folds one run's rarity counts into the batch's.
+func _fold_rarity(fl: Dictionary) -> void:
+	if not fl.has("rarity"):
+		fl["rarity"] = {"rare_off": [], "rare_taken": [], "first_off": [], "first_taken": [],
+			"count": {}, "deck": {}, "deck_n": 0}
+	var rr: Dictionary = fl["rarity"]
+	var rare := int(CardData.CardRarity.RARE)
+	var offered_rares := 0
+	var taken_rares := 0
+	var first_off := 0
+	var first_taken := 0
+	for e in _flow_cards:
+		var key := "%s|%d" % [e["src"], _band(e["floor"])]
+		if not rr["count"].has(key):
+			rr["count"][key] = {"events": 0, "offered": [0, 0, 0, 0], "taken": [0, 0, 0, 0]}
+		var cnt: Dictionary = rr["count"][key]
+		cnt["events"] += 1
+		for r in e["offered"]:
+			cnt["offered"][r] += 1
+			if r == rare:
+				offered_rares += 1
+				if first_off == 0:
+					first_off = e["floor"]
+		for r in e["taken"]:
+			cnt["taken"][r] += 1
+			if r == rare:
+				taken_rares += 1
+				if first_taken == 0:
+					first_taken = e["floor"]
+	rr["rare_off"].append(offered_rares)
+	rr["rare_taken"].append(taken_rares)
+	if first_off > 0:
+		rr["first_off"].append(first_off)
+	if first_taken > 0:
+		rr["first_taken"].append(first_taken)
+	if not _flow_boss_deck.is_empty():
+		rr["deck_n"] += 1
+		for school in _flow_boss_deck:
+			if not rr["deck"].has(school):
+				rr["deck"][school] = [0, 0, 0, 0]
+			for r in 4:
+				rr["deck"][school][r] += _flow_boss_deck[school][r]
+
+
 ## Folds one run's tier samples and card rewards into the batch's flow numbers.
 func _fold_flow(agg: Dictionary, tier_by_node: Array[int]) -> void:
 	if not agg.has("flow"):
@@ -890,6 +981,7 @@ func _fold_flow(agg: Dictionary, tier_by_node: Array[int]) -> void:
 			"crossings": [], "samples": [0, 0, 0, 0, 0], "offers_n": [0, 0, 0, 0, 0],
 			"offered": offered, "picked": picked}
 	var fl: Dictionary = agg["flow"]
+	_fold_rarity(fl)
 	for pole in fl["first"]:
 		for k in tier_by_node.size():
 			if tier_by_node[k] == pole:
@@ -995,7 +1087,88 @@ func _report_flow(a: Dictionary) -> void:
 	var rewards := 0
 	for t in 5:
 		rewards += fl["offers_n"][t]
-	print("  (%d card rewards, %.1f a run; the shop's wares are not counted)" % [rewards, float(rewards) / n])
+	print("  (%d card rewards, %.1f a run; the shop's wares are counted under RARITY below)" % [rewards, float(rewards) / n])
+	_report_rarity(fl, n)
+
+
+## The rarity read: what the bot is offered and takes, by source and floor band, and the deck at the boss.
+func _report_rarity(fl: Dictionary, n: int) -> void:
+	var rr: Dictionary = fl.get("rarity", {})
+	if rr.is_empty():
+		return
+	var mult := RunManager.realm_config.reward_rarity_mult if RunManager.realm_config else 1.0
+	print("\nRARITY: the same Water-committing bot on the fixed layout, not players. A card is offered when it")
+	print("  is shown in a card reward or the shop's three card wares, and taken when the bot picks or buys it.")
+	print("  The boss gives this walk a relic and no card. The roll is 60% common, 30% uncommon, 10% rare")
+	print("  before the realm's multiplier (%.2f here). Floors: 1-5, 6-10, 11 onward." % mult)
+	var rare := int(CardData.CardRarity.RARE)
+	for kind in ["rare_off", "rare_taken"]:
+		var vals: Array = rr[kind]
+		vals.sort()
+		var sum := 0
+		for v in vals:
+			sum += v
+		print("  Rares %s a run: mean %.2f  median %.1f  p10 %.0f  p90 %.0f" % [
+			"offered" if kind == "rare_off" else "taken", float(sum) / n, _median(vals),
+			_pct(vals, 0.1), _pct(vals, 0.9)])
+	for kind in ["first_off", "first_taken"]:
+		var floors: Array = rr[kind]
+		floors.sort()
+		var label := "offered" if kind == "first_off" else "taken"
+		if floors.is_empty():
+			print("  First rare %s: in 0 of %d runs" % [label, n])
+		else:
+			print("  First rare %s: in %d of %d runs, floor median %.1f  p10 %.0f  p90 %.0f" % [
+				label, floors.size(), n, _median(floors), _pct(floors, 0.1), _pct(floors, 0.9)])
+	print("\n  Share of each rarity, offered then taken, by source and floor band:")
+	print("    %-14s %6s | %5s  %9s %6s %6s | %5s  %9s %6s %6s" % ["", "offers", "cards", "common", "unc.", "rare",
+		"taken", "common", "unc.", "rare"])
+	for src in ["reward", "shop"]:
+		var rows: Array = []
+		for b in 3:
+			rows.append([BAND_NAMES[b], rr["count"].get("%s|%d" % [src, b], null)])
+		var all := {"events": 0, "offered": [0, 0, 0, 0], "taken": [0, 0, 0, 0]}
+		for row in rows:
+			if row[1] != null:
+				all["events"] += row[1]["events"]
+				for r in 4:
+					all["offered"][r] += row[1]["offered"][r]
+					all["taken"][r] += row[1]["taken"][r]
+		rows.append(["all floors", all])
+		for row in rows:
+			var c = row[1]
+			var label := "%s %s" % [src, row[0]]
+			if c == null or c["events"] == 0:
+				print("    %-14s %6d |" % [label, 0])
+				continue
+			var off: Array = c["offered"]
+			var tak: Array = c["taken"]
+			var off_n: int = off[1] + off[2] + off[3]
+			var tak_n: int = tak[1] + tak[2] + tak[3]
+			print("    %-14s %6d | %5d  %8.1f%% %5.1f%% %5.1f%% | %5d  %8.1f%% %5.1f%% %5.1f%%" % [
+				label, c["events"], off_n, 100.0 * off[1] / maxf(1.0, off_n), 100.0 * off[2] / maxf(1.0, off_n),
+				100.0 * off[rare] / maxf(1.0, off_n), tak_n, 100.0 * tak[1] / maxf(1.0, tak_n),
+				100.0 * tak[2] / maxf(1.0, tak_n), 100.0 * tak[rare] / maxf(1.0, tak_n)])
+	var deck_n: int = rr["deck_n"]
+	if deck_n == 0:
+		print("\n  Deck as the boss opens: no run reached the boss")
+		return
+	print("\n  Deck as the boss opens, cards a run by school and rarity (%d runs that reached it):" % deck_n)
+	print("    %-22s %8s %7s %9s %6s %7s" % ["", "starter", "common", "uncommon", "rare", "total"])
+	var school_name := {"starter": "starter", "primary": "%s (primary)" % _character.primary_personality,
+		"secondary": "%s (secondary)" % _character.secondary_personality, "generic": "generic", "other": "other"}
+	var tot := [0, 0, 0, 0]
+	for school in ["starter", "primary", "secondary", "generic", "other"]:
+		var d: Array = rr["deck"].get(school, [0, 0, 0, 0])
+		var row_total: int = d[0] + d[1] + d[2] + d[3]
+		if school == "other" and row_total == 0:
+			continue
+		for r in 4:
+			tot[r] += d[r]
+		print("    %-22s %8.2f %7.2f %9.2f %6.2f %7.2f" % [school_name[school], float(d[0]) / deck_n,
+			float(d[1]) / deck_n, float(d[2]) / deck_n, float(d[3]) / deck_n, float(row_total) / deck_n])
+	print("    %-22s %8.2f %7.2f %9.2f %6.2f %7.2f" % ["deck", float(tot[0]) / deck_n, float(tot[1]) / deck_n,
+		float(tot[2]) / deck_n, float(tot[3]) / deck_n, float(tot[0] + tot[1] + tot[2] + tot[3]) / deck_n])
 
 
 func _tier_name(v: int) -> String:
