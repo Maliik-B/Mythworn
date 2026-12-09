@@ -464,17 +464,29 @@ func _play_counting_sites() -> PackedStringArray:
 	return out
 
 
+## Every enemy the encounter tables can field, built the way the content linter builds them (each
+## table key once, at the first act's scale, no draw from the game's random stream), then the
+## event fights this hunt has always listed, each enemy once by name.
 func _all_enemies() -> Array:
+	var keys := EnemyPool.table_keys()
+	var groups: Array = []
+	for key in keys["combat"]:
+		groups.append(EnemyPool._compose(key, 1.0))
+	for key in keys["elites"]:
+		groups.append([EnemyPool._elite(key, 1.0)])
+	for key in keys["bosses"]:
+		groups.append(EnemyPool._boss(key, 1.0))
+	groups.append(EnemyPool.get_sword_guardian())
+	groups.append(EnemyPool.get_raider_band())
+	groups.append(EnemyPool.get_barrow_warden())
+	groups.append([EnemyPool.the_shattered_choir()])
 	var out: Array = []
-	for i in 6:
-		out.append_array(EnemyPool.get_combat_encounter(i))
-	for i in 4:
-		out.append_array(EnemyPool.get_elite_encounter())
-	out.append_array(EnemyPool.get_boss())
-	out.append_array(EnemyPool.get_sword_guardian())
-	out.append_array(EnemyPool.get_raider_band())
-	out.append_array(EnemyPool.get_barrow_warden())
-	out.append(EnemyPool.the_shattered_choir())
+	var seen := {}
+	for group in groups:
+		for en in group:
+			if not seen.has(en.enemy_name):
+				seen[en.enemy_name] = true
+				out.append(en)
 	return out
 
 
