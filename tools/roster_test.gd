@@ -57,6 +57,7 @@ func _ready() -> void:
 	_test_consumables()
 	_test_consumable_ui()
 	_test_hover_note()
+	_test_glossary()
 	await _test_one_card_look()
 	_test_pets()
 	_test_hand_limit()
@@ -5910,6 +5911,301 @@ func _test_r5b_fixes() -> void:
 	marked.free()
 	_check("the empty pack slot's note is one sentence",
 		not FileAccess.get_file_as_string("res://scripts/ui/consumable_bar.gd").contains("nothing widens"))
+
+
+## The glossary owns every term's words, read from where each is defined: the status registry lists
+## every status once, the glossary has each with the registry's own words, and the two readers that
+## existed before it (the relic notes, the card inspect's keyword list) give exactly what they gave,
+## for every relic and every card. The old logic is kept below as the reference.
+func _test_glossary() -> void:
+	print("-- The glossary --")
+	var ten: Array = [StatusEffects.VULNERABLE, StatusEffects.WEAK, StatusEffects.STRENGTH,
+		StatusEffects.POISON, StatusEffects.DEXTERITY, StatusEffects.INTANGIBLE,
+		StatusEffects.STUN, StatusEffects.CHILLED, StatusEffects.ENRAGED, StatusEffects.ZEALOTRY]
+	var registry_names := {}
+	for status in StatusEffects.ALL:
+		registry_names[status.effect_name] = true
+	_check("the registry list holds the ten statuses, each once, in the order they are made",
+		StatusEffects.ALL.size() == 10 and registry_names.size() == 10
+		and Array(StatusEffects.ALL) == ten)
+
+	var same_words := true
+	for status in StatusEffects.ALL:
+		var entry: Dictionary = Glossary.find(status.effect_name)
+		if entry.is_empty() or entry["text"] != status.description or entry["kind"] != status.kind_label() \
+				or entry["aside"] != status.decay_note():
+			same_words = false
+	_check("the glossary has each status, with the registry's own words, tag and fade line", same_words
+		and Glossary.statuses().size() == 10)
+	_check("the glossary has Block, Exhaust and Trick, and not a word that only looks like a status",
+		Glossary.has("Block") and Glossary.has("Exhaust") and Glossary.has("Trick")
+		and not Glossary.has("Weakness"))
+	_check("Exhaust's words are the card's own reminder, read",
+		Glossary.exhaust()["text"] == CardData.EXHAUST_REMINDER)
+	var stays := CardData.new()
+	stays.trick = true
+	stays.retain = true
+	var leaves := CardData.new()
+	leaves.trick = true
+	_check("Trick's words come from the card: one that stays says so, one that leaves says so",
+		Glossary.trick(stays)["text"] == stays.trick_reminder()
+		and Glossary.trick(leaves)["text"] == leaves.trick_reminder()
+		and Glossary.trick(stays)["text"] != Glossary.trick(leaves)["text"])
+
+	_check("the relic vocabulary is the ten statuses as listed, then Block, as it was",
+		RelicKeywords.vocabulary() == _old_vocabulary())
+
+	var relic_pools: Array = [RelicPool._build_pool(), RelicPool._build_woken_pool(),
+		RelicPool._build_quest_pool(), RelicPool._build_bram_pool(), RelicPool._build_neve_pool()]
+	var relic_drift: Array = []
+	var relics_seen := 0
+	var relics_noted := 0
+	for pool in relic_pools:
+		for relic in pool:
+			relics_seen += 1
+			var before: Array = _old_in_text(relic.description)
+			if not before.is_empty():
+				relics_noted += 1
+			var lines: PackedStringArray = []
+			for entry in before:
+				lines.append("%s: %s" % [entry["name"], entry["text"]])
+			if RelicKeywords.for_relic(relic) != before or RelicKeywords.body_for(relic) != "\n".join(lines):
+				relic_drift.append(relic.relic_name)
+	if not relic_drift.is_empty():
+		print("    relics that read differently: ", relic_drift)
+	_check("every relic's keywords and note body read as they did (%d relics, %d with keywords)" % [relics_seen, relics_noted],
+		relic_drift.is_empty() and relics_seen > 40 and relics_noted > 5)
+
+	var card_drift: Array = []
+	var cards_seen := 0
+	var cards_noted := 0
+	for card in _glossary_cards():
+		for variant in [card, _upgraded_copy(card)]:
+			cards_seen += 1
+			var before: Array = _old_keywords(variant)
+			if not before.is_empty():
+				cards_noted += 1
+			if CardInspect._keywords(variant) != before or Glossary.for_card(variant) != before:
+				card_drift.append(variant.card_name)
+	if not card_drift.is_empty():
+		print("    cards that read differently: ", card_drift)
+	_check("every card's keyword list reads as it did, base and upgraded (%d cards, %d with keywords)" % [cards_seen, cards_noted],
+		card_drift.is_empty() and cards_seen > 100 and cards_noted > 20)
+
+	_glossary_gather()
+
+
+## A copy of `card` upgraded, so the face an upgraded card shows is read as well.
+func _upgraded_copy(card: CardData) -> CardData:
+	var copy := card.duplicate_card()
+	copy.upgrade_card()
+	return copy
+
+
+## Every card a run can hold or be given, as the gamebreak hunt and the linter gather them: the
+## character pools, the generic pool, the memory cards, the curses, the cards built by id, the
+## keeper's starting deck and the pets' decks, each name once.
+func _glossary_cards() -> Array:
+	var out: Array = []
+	out.append_array(CardPool.build_emo_primary_pool())
+	out.append_array(CardPool.build_emo_secondary_pool())
+	out.append_array(CardPool._build_generic_pool())
+	out.append_array(CardPool.build_memory_cards())
+	out.append_array(CardPool.build_curse_cards())
+	out.append(CardPool.build_card(&"inner_fire"))
+	out.append_array(CharacterPool.build_emo_hybrid().starting_deck)
+	for id in PetPool.all_ids():
+		out.append_array(PetPool.build_cards(id))
+	var once: Array = []
+	var seen := {}
+	for card in out:
+		if not seen.has(card.card_name):
+			seen[card.card_name] = true
+			once.append(card)
+	return once
+
+
+# The relic note's and the card inspect's logic as it stood before the glossary, kept whole so the
+# glossary is held to it: ten statuses as listed, then Block.
+func _old_vocabulary() -> Array:
+	var out: Array = []
+	for status in [StatusEffects.VULNERABLE, StatusEffects.WEAK, StatusEffects.STRENGTH,
+			StatusEffects.POISON, StatusEffects.DEXTERITY, StatusEffects.INTANGIBLE,
+			StatusEffects.STUN, StatusEffects.CHILLED, StatusEffects.ENRAGED, StatusEffects.ZEALOTRY]:
+		out.append({"name": status.effect_name, "text": status.description})
+	out.append({"name": "Block",
+		"text": "Absorbs damage before your HP does, and falls away when your next turn begins."})
+	return out
+
+
+func _old_in_text(text: String) -> Array:
+	var out: Array = []
+	for entry in _old_vocabulary():
+		var word := RegEx.new()
+		word.compile("\\b" + String(entry["name"]) + "\\b")
+		if word.search(text) != null:
+			out.append(entry)
+	return out
+
+
+func _old_keywords(card: CardData) -> Array:
+	var out: Array = []
+	var seen := {}
+	if card.trick:
+		out.append({"name": "Trick", "text": card.trick_reminder()})
+	if card.exhaust:
+		out.append({"name": "Exhaust", "text": CardData.EXHAUST_REMINDER})
+	for effect in card.get_active_effects():
+		if effect is StatusApplyEffect and effect.status_effect != null:
+			var status: StatusEffectData = effect.status_effect
+			if status.effect_name == "" or seen.has(status.effect_name):
+				continue
+			seen[status.effect_name] = true
+			if status.description != "":
+				out.append({"name": status.effect_name, "text": status.description})
+	return out
+
+
+## Prints, and fails nothing, every capitalised word the game's card, relic, power and status text
+## uses anywhere but at a sentence's start, less the game's own names, set against the glossary.
+## A card's text is what its face shows out of combat (CardData.get_face_text: its rules, its Passion
+## sentences, its Trick reminder), for the card as printed and, where it differs, upgraded. Flavor
+## is not read: the face does not carry it.
+func _glossary_gather() -> void:
+	var sources: Array = []  # [label, text]
+	var cards := _glossary_cards()
+	for card in cards:
+		var base := _face_words(card)
+		sources.append(["card " + card.card_name, base])
+		var up := _upgraded_copy(card)
+		var up_words := _face_words(up)
+		if up_words != base:
+			sources.append(["card " + up.card_name, up_words])
+	var relic_count := 0
+	var names := {}
+	for pool in [RelicPool._build_pool(), RelicPool._build_woken_pool(), RelicPool._build_quest_pool(),
+			RelicPool._build_bram_pool(), RelicPool._build_neve_pool()]:
+		for relic in pool:
+			relic_count += 1
+			sources.append(["relic " + relic.relic_name, relic.description])
+			names[relic.relic_name] = true
+			if relic.short_name != "":
+				names[relic.short_name] = true
+	var powers: Array = [Powers.DETACHMENT, Powers.CONVICTION, Powers.GROUNDED, Powers.OVERFLOW, Powers.WHIPLASH]
+	for power in powers:
+		sources.append(["power " + power.power_name, power.description])
+		names[power.power_name] = true
+	for status in StatusEffects.ALL:
+		sources.append(["status " + status.effect_name, status.description])
+	# The game's own names: cards, relics and powers above, then the enemies, consumables, pets and the keeper.
+	for card in cards:
+		names[card.card_name] = true
+	for id in ConsumablePool.all_ids():
+		names[ConsumablePool.get_consumable(id).display_name] = true
+	for id in PetPool.all_ids():
+		names[PetPool.get_pet(id).display_name] = true
+	var keeper := CharacterPool.build_emo_hybrid()
+	names[keeper.character_name] = true
+	if keeper.work_name != "":
+		names[keeper.work_name] = true
+	for group in _glossary_fights():
+		for enemy in group:
+			names[enemy.enemy_name] = true
+	for term in Glossary.terms():
+		names.erase(term["name"])
+	names.erase("")
+
+	var ordered: Array = names.keys()
+	ordered.sort_custom(func(a, b): return String(a).length() > String(b).length())
+	var escaped: PackedStringArray = []
+	for n in ordered:
+		escaped.append(_regex_escaped(String(n)))
+	var name_re := RegEx.new()
+	name_re.compile("\\b(?:" + "|".join(escaped) + ")\\b")
+	var word_re := RegEx.new()
+	word_re.compile("[A-Za-z]+(?:-[A-Za-z]+)*")
+
+	var found := {}  # word -> {"texts": int, "example": String}
+	for source in sources:
+		var text: String = name_re.sub(String(source[1]), " ", true)
+		var in_this := {}
+		for hit in word_re.search_all(text):
+			var word: String = hit.get_string()
+			if word.length() < 2 or word[0] != word[0].to_upper() or word[0] == word[0].to_lower():
+				continue
+			if _opens_sentence(text, hit.get_start()):
+				continue
+			in_this[word] = true
+		for word in in_this:
+			if not found.has(word):
+				found[word] = {"texts": 0, "example": String(source[0])}
+			found[word]["texts"] += 1
+
+	var rows: Array = found.keys()
+	rows.sort_custom(func(a, b):
+		if found[a]["texts"] != found[b]["texts"]:
+			return found[a]["texts"] > found[b]["texts"]
+		return String(a) < String(b))
+	print("-- glossary: terms named in the game's text --")
+	print("  read: %d cards (as printed, and upgraded where the words differ), %d relics, %d powers, %d statuses; %d of the game's own names set aside" % [
+		cards.size(), relic_count, powers.size(), StatusEffects.ALL.size(), names.size()])
+	var lacking: PackedStringArray = []
+	for word in rows:
+		var has_it := Glossary.has(word)
+		if not has_it:
+			lacking.append(word)
+		print("  %-14s %4d texts  glossary: %-3s  e.g. %s" % [word, found[word]["texts"],
+			"yes" if has_it else "NO", found[word]["example"]])
+	print("  %d words named, %d in the glossary, %d lacking: %s" % [
+		rows.size(), rows.size() - lacking.size(), lacking.size(), ", ".join(lacking)])
+
+
+## The face's words in one string: rules, Passion sentences, Trick reminder.
+func _face_words(card: CardData) -> String:
+	var face: Dictionary = card.get_face_text()
+	var parts: PackedStringArray = []
+	for key in ["rules", "passion", "trick"]:
+		if String(face[key]) != "":
+			parts.append(String(face[key]))
+	return " ".join(parts)
+
+
+## True when the word starting at `index` opens its text or a sentence (only spaces, then nothing or
+## a full stop, mark, colon or line break, before it).
+func _opens_sentence(text: String, index: int) -> bool:
+	var i := index - 1
+	while i >= 0 and text[i] == " ":
+		i -= 1
+	return i < 0 or text[i] in [".", "!", "?", ":", "\n"]
+
+
+func _regex_escaped(text: String) -> String:
+	var out := ""
+	for ch in text:
+		if ch in ["\\", ".", "^", "$", "*", "+", "?", "(", ")", "[", "]", "{", "}", "|"]:
+			out += "\\"
+		out += ch
+	return out
+
+
+## Every enemy group the game can field: each table's combat, elite and boss keys, and the event fights.
+func _glossary_fights() -> Array:
+	var keys := EnemyPool.table_keys()
+	var groups: Array = []
+	for key in keys["combat"]:
+		groups.append(EnemyPool._compose(key, 1.0))
+	for key in keys["elites"]:
+		groups.append([EnemyPool._elite(key, 1.0)])
+	for key in keys["bosses"]:
+		groups.append(EnemyPool._boss(key, 1.0))
+	groups.append(EnemyPool.get_sword_guardian())
+	groups.append(EnemyPool.get_raider_band())
+	groups.append(EnemyPool.get_raider_band_poisoned(4))
+	groups.append(EnemyPool.get_barrow_warden())
+	groups.append([EnemyPool.the_shattered_choir()])
+	groups.append(EnemyPool.get_haugbui(false))
+	groups.append(EnemyPool.get_haugbui(true))
+	return groups
 
 
 ## Caedmon's phase change is restaged, and the fight is held for it (decided 10 Nov): from

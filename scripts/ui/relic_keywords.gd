@@ -7,29 +7,23 @@ extends RefCounted
 ## `mark(control, relic)` puts the note on a relic's panel through HoverNote, wherever a relic is
 ## shown. A relic that names no keyword is left unmarked, since its panel already says everything.
 
-const BLOCK_TEXT := "Absorbs damage before your HP does, and falls away when your next turn begins."
-
-
-## Every keyword the game knows, as {name, text}, in the order a note lists them.
+## Every keyword a relic can name, as {name, text}, in the order a note lists them: the statuses in
+## the registry's order, then Block. The glossary owns the words.
 static func vocabulary() -> Array:
-	var out: Array = []
-	for status in [StatusEffects.VULNERABLE, StatusEffects.WEAK, StatusEffects.STRENGTH,
-			StatusEffects.POISON, StatusEffects.DEXTERITY, StatusEffects.INTANGIBLE,
-			StatusEffects.STUN, StatusEffects.CHILLED, StatusEffects.ENRAGED, StatusEffects.ZEALOTRY]:
-		out.append({"name": status.effect_name, "text": status.description})
-	out.append({"name": "Block", "text": BLOCK_TEXT})
-	return out
+	return _plain(Glossary.relic_terms())
 
 
 ## The keywords `text` names, once each, as {name, text}. A whole-word match, so "Weakness" is not
 ## "Weak".
 static func in_text(text: String) -> Array:
+	return _plain(Glossary.in_text(text, Glossary.relic_terms()))
+
+
+## The glossary terms as the {name, text} a note reads, without the tag and the fade line a chip uses.
+static func _plain(entries: Array) -> Array:
 	var out: Array = []
-	for entry in vocabulary():
-		var word := RegEx.new()
-		word.compile("\\b" + String(entry["name"]) + "\\b")
-		if word.search(text) != null:
-			out.append(entry)
+	for entry in entries:
+		out.append({"name": entry["name"], "text": entry["text"]})
 	return out
 
 

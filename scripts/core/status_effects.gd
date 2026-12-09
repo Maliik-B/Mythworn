@@ -13,6 +13,10 @@ static var CHILLED: StatusEffectData
 static var ENRAGED: StatusEffectData
 static var ZEALOTRY: StatusEffectData
 
+## Every status the registry has made, in the order it made them. A status added to _static_init
+## joins this list through _make, so whatever reads the game's terms finds it with no other edit.
+static var ALL: Array[StatusEffectData] = []
+
 
 static func _static_init() -> void:
 	VULNERABLE = _make("Vulnerable", "Take 50% more attack damage.", false,
@@ -60,4 +64,5 @@ static func _make(n: String, desc: String, buff: bool,
 	s.is_buff = buff
 	s.stack_type = stack
 	s.decay = decay
+	ALL.append(s)
 	return s

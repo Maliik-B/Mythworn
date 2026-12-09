@@ -111,24 +111,9 @@ static func _rarity_line(card: CardData) -> String:
 	return CardFace.RARITY_NAMES[card.rarity]
 
 
-## Each keyword the card uses, once, as {name, text}: a Trick's reminder, and the name and
-## description of every status it applies.
+## Each keyword the card uses, once, as {name, text}: the glossary's words for it.
 static func _keywords(card: CardData) -> Array:
-	var out: Array = []
-	var seen := {}
-	if card.trick:
-		out.append({"name": "Trick", "text": card.trick_reminder()})
-	if card.exhaust:
-		out.append({"name": "Exhaust", "text": CardData.EXHAUST_REMINDER})
-	for effect in card.get_active_effects():
-		if effect is StatusApplyEffect and effect.status_effect != null:
-			var status: StatusEffectData = effect.status_effect
-			if status.effect_name == "" or seen.has(status.effect_name):
-				continue
-			seen[status.effect_name] = true
-			if status.description != "":
-				out.append({"name": status.effect_name, "text": status.description})
-	return out
+	return Glossary.for_card(card)
 
 
 static func _label(text: String, font_path: String, font_size: int, colour: Color) -> Label:
