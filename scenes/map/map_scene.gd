@@ -465,7 +465,7 @@ func _add_sky_body(kind: int, _accent: Color) -> void:
 		var moon_tint := Color(0.92, 0.95, 0.88, 1.0)
 		if realm:
 			moon_tint = realm.get_sky_body_color_for_act(act)
-		var tex = _make_moon_texture(160)
+		var tex = _moon_texture(160)
 		var moon = TextureRect.new()
 		moon.texture = tex
 		moon.modulate = moon_tint
@@ -528,9 +528,21 @@ void fragment() {
 	add_child(sky)
 
 
+## The moon's texture for a radius, built the first time it is asked for and handed back after.
+## The picture depends on the radius alone, and filling it pixel by pixel costs about 40 ms, so
+## every map load after the first reuses the one texture.
+static var _moon_textures: Dictionary = {}
+
+
+static func _moon_texture(radius_px: int) -> Texture2D:
+	if not _moon_textures.has(radius_px):
+		_moon_textures[radius_px] = _make_moon_texture(radius_px)
+	return _moon_textures[radius_px]
+
+
 ## Builds a soft circular moon texture (white + halo) at the given pixel radius.
 ## The TextureRect using it gets tinted via `modulate` for per-realm color.
-func _make_moon_texture(radius_px: int) -> Texture2D:
+static func _make_moon_texture(radius_px: int) -> Texture2D:
 	var s := radius_px * 2 + 80  # extra padding for halo
 	var img := Image.create(s, s, false, Image.FORMAT_RGBA8)
 	img.fill(Color(0, 0, 0, 0))

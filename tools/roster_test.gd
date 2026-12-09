@@ -5251,6 +5251,24 @@ func _test_map_backdrop() -> void:
 				opaque_fills += 1
 	_check("no opaque full-screen fill sits under the motif", opaque_fills == 0)
 	_check("Camelot's map draws only its motif and its dawn glow under the horizon", layers_under_horizon == 2)
+	# The moon's texture depends on its radius alone, so it is built once and handed back: the same
+	# object each time, and the same bytes a fresh build gives.
+	var map_script = load("res://scenes/map/map_scene.gd")
+	var moon_a: Texture2D = map_script._moon_texture(160)
+	var moon_b: Texture2D = map_script._moon_texture(160)
+	_check("the moon's texture is built once and handed back", moon_a == moon_b)
+	_check("a moon of another radius is its own texture", map_script._moon_texture(100) != moon_a)
+	var fresh: Texture2D = map_script._make_moon_texture(160)
+	_check("the cached moon is the picture a fresh build draws", fresh != moon_a
+		and moon_a.get_size() == fresh.get_size()
+		and moon_a.get_image().get_data() == fresh.get_image().get_data())
+	var hung_moons := 0
+	for child in scene.get_children():
+		if child is TextureRect and child.texture == moon_a:
+			hung_moons += 1
+	var moon_realm: bool = RunManager.get_current_realm().sky_body == RealmData.SkyBody.MOON
+	_check("a map under a moon realm hangs the cached moon, and any other hangs none",
+		hung_moons == (1 if moon_realm else 0))
 	get_tree().root.remove_child(scene)
 	scene.free()
 	_check("the clear colour goes back when the map leaves", RenderingServer.get_default_clear_color() == before)
