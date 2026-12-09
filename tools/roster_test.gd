@@ -21,6 +21,7 @@ func _ready() -> void:
 	# No sound: every play() here would be kept until the test ends (see AudioManager.enabled).
 	AudioManager.enabled = false
 	print("\n== Camelot roster behavior check ==")
+	var players_files := _players_files()
 	_setup_run_state()
 	_test_opener()
 	_test_elite_and_boss_identity()
@@ -87,6 +88,7 @@ func _ready() -> void:
 	_test_king_abroad()
 	_test_vn_data()
 	_test_profile_intro()
+	_test_tools_keep_off_the_players_files()
 	await _test_vn_setting_lines()
 	await _test_entry_trade()
 	_test_boss_reward()
@@ -122,6 +124,8 @@ func _ready() -> void:
 	await _test_run_save()
 	_test_music()
 	_test_scene_scripts_compile()
+	_check("the suite leaves the player's own save and profile as it found them",
+		_players_files() == players_files)
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
 	get_tree().quit(_fails)
 
@@ -2193,10 +2197,14 @@ func _test_vn_data() -> void:
 	RunManager.pending_vn = null
 
 
+const PROFILE_TEST_PATH := "user://profile_test.cfg"
+
+
 ## Intro gating (ProfileManager): the full two-liaison introduction shows the first time
 ## on a save, then a single liaison per run, and the settings toggle forces it back on.
 ## Leaves the profile at fresh defaults so a later real play still gets the intro.
 func _test_profile_intro() -> void:
+	ProfileManager.path = PROFILE_TEST_PATH
 	ProfileManager.set_always_show_intro(false)
 	ProfileManager.reset_seen_cutscenes()
 	_check("fresh profile shows the full intro", ProfileManager.should_show_full_intro())
@@ -2228,6 +2236,44 @@ func _test_profile_intro() -> void:
 
 	# Restore fresh defaults so running this suite doesn't consume the player's intro.
 	ProfileManager.reset_seen_cutscenes()
+	ProfileManager.path = ProfileManager.SAVE_PATH
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+
+
+## The suite runs on files of its own: a headless run holds the writes to the player's run save and
+## profile on their real paths, and the hold lets a path of the test's own through.
+func _test_tools_keep_off_the_players_files() -> void:
+	_check("a headless run holds the writes to the player's own run save and profile",
+		RunSave.writes_held() and ProfileManager.writes_held())
+	var test_save := "user://run_hold_test.cfg"
+	RunSave.path = test_save
+	var f := FileAccess.open(test_save, FileAccess.WRITE)
+	f.store_string("x")
+	f.close()
+	f = FileAccess.open(test_save + ".tmp", FileAccess.WRITE)
+	f.store_string("x")
+	f.close()
+	var not_held := not RunSave.writes_held()
+	RunSave.erase()
+	_check("a test path's run save is not held, and erasing it removes the file and its temporary file",
+		not_held and not FileAccess.file_exists(test_save) and not FileAccess.file_exists(test_save + ".tmp"))
+	RunSave.path = RunSave.DEFAULT_PATH
+	ProfileManager.path = PROFILE_TEST_PATH
+	var profile_not_held := not ProfileManager.writes_held()
+	ProfileManager.reset_seen_cutscenes()
+	var written := FileAccess.file_exists(PROFILE_TEST_PATH)
+	ProfileManager.path = ProfileManager.SAVE_PATH
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+	_check("a test path's profile is not held, and a setter writes it", profile_not_held and written)
+
+
+## What the player's own run save, its temporary file and profile hold right now: whether each exists and
+## its bytes. Two of these taken apart are equal when the files were left as they were.
+func _players_files() -> Dictionary:
+	var held := {}
+	for p in [RunSave.DEFAULT_PATH, RunSave.DEFAULT_PATH + ".tmp", ProfileManager.SAVE_PATH]:
+		held[p] = FileAccess.get_file_as_bytes(p) if FileAccess.file_exists(p) else null
+	return held
 
 
 ## R1: a place-and-time line is a setting beat, set as the running head above the panel. It takes no

@@ -20,6 +20,9 @@ const SECTION_SETTINGS := "settings"
 ## one-time cutscene the demo tracks. Later sequences add more ids alongside it.
 const CUTSCENE_INTRO: StringName = &"fable_intro"
 
+## The file the profile is read from and written to; a check points it at a file of its own.
+var path := SAVE_PATH
+
 ## Ids of one-time cutscenes the player has already seen (id -> true).
 var _seen_cutscenes: Dictionary = {}
 
@@ -45,7 +48,7 @@ func _ready() -> void:
 func load_profile() -> void:
 	_seen_cutscenes.clear()
 	var cfg := ConfigFile.new()
-	if cfg.load(SAVE_PATH) != OK:
+	if cfg.load(path) != OK:
 		return  # no profile yet -> defaults (a fresh save)
 	for id in cfg.get_value(SECTION_CUTSCENES, "seen", PackedStringArray()):
 		_seen_cutscenes[StringName(id)] = true
@@ -56,7 +59,14 @@ func load_profile() -> void:
 	screen_shake = bool(cfg.get_value(SECTION_SETTINGS, "screen_shake", true))
 
 
+## True in a headless run of the game's tools, which never write the player's own profile.
+func writes_held() -> bool:
+	return path == SAVE_PATH and DisplayServer.get_name() == "headless"
+
+
 func save_profile() -> void:
+	if writes_held():
+		return
 	var cfg := ConfigFile.new()
 	var seen := PackedStringArray()
 	for id in _seen_cutscenes:
@@ -67,7 +77,7 @@ func save_profile() -> void:
 	cfg.set_value(SECTION_SETTINGS, "sfx_volume", sfx_volume)
 	cfg.set_value(SECTION_SETTINGS, "fullscreen", fullscreen)
 	cfg.set_value(SECTION_SETTINGS, "screen_shake", screen_shake)
-	cfg.save(SAVE_PATH)
+	cfg.save(path)
 
 
 # ============================================================

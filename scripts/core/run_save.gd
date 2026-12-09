@@ -159,14 +159,20 @@ static func writes_held() -> bool:
 	return path == DEFAULT_PATH and DisplayServer.get_name() == "headless"
 
 
+## Removes the save and its temporary file; a headless run of the game's tools leaves the player's own alone.
 static func erase() -> void:
+	if writes_held():
+		return
 	for p in [path, path + ".tmp"]:
 		if FileAccess.file_exists(p):
 			DirAccess.remove_absolute(p)
 
 
 ## A write cut off after the old save was removed leaves the new one, whole, under its temporary name.
+## A headless run of the game's tools leaves the player's own save as it is.
 static func _finish_interrupted_write() -> void:
+	if writes_held():
+		return
 	var temp := path + ".tmp"
 	if not FileAccess.file_exists(path) and FileAccess.file_exists(temp):
 		DirAccess.rename_absolute(temp, path)
