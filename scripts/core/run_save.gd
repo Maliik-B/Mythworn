@@ -96,6 +96,15 @@ const CONFIG_FIELDS := {
 
 const RNG_FIELDS := ["run_seed", "deck_state", "enemy_state", "loot_state", "event_state", "map_state"]
 
+## A save holds each card and relic by the name it showed when the run was saved, so renaming one
+## would turn every save that holds it into a refused save. These two tables, old name to new name,
+## are read before the check (see renamed): a card's entry is its base name, since a saved upgraded
+## card is already saved without its "+". An entry stays as long as a save from before the rename may
+## still exist, its new name must be a name the game has now, and its old name must not be one (an
+## entry would otherwise shadow a live card or relic). Empty until something is renamed.
+const CARD_ALIASES := {}
+const RELIC_ALIASES := {}
+
 
 static func exists() -> bool:
 	_finish_interrupted_write()
@@ -256,6 +265,7 @@ static func read() -> Dictionary:
 	var run = cfg.get_value(SECTION, "run")
 	if typeof(run) != TYPE_DICTIONARY:
 		return _refused(Status.CORRUPT, "the file holds no run")
+	run = renamed(run, CARD_ALIASES, RELIC_ALIASES)
 	var why := check(run)
 	if why != "":
 		return _refused(Status.CORRUPT, why)
@@ -264,6 +274,30 @@ static func read() -> Dictionary:
 
 static func _refused(status: Status, reason: String) -> Dictionary:
 	return {"status": status, "reason": reason, "run": {}}
+
+
+## A read run with the names of its cards and relics carried over a rename: each name found in the given
+## table (old name to new name) becomes the new one, and any other name is left as it is. A copy is
+## returned and the run read is not changed. A deck or relics list of the wrong shape is left for the
+## check to refuse.
+static func renamed(run: Dictionary, card_names: Dictionary, relic_names: Dictionary) -> Dictionary:
+	var out := run.duplicate()
+	if run.get("deck") is Array:
+		var deck: Array = []
+		for entry in run["deck"]:
+			if entry is Dictionary and entry.get("name") is String and card_names.has(entry["name"]):
+				var carried: Dictionary = entry.duplicate()
+				carried["name"] = card_names[entry["name"]]
+				deck.append(carried)
+			else:
+				deck.append(entry)
+		out["deck"] = deck
+	if run.get("relics") is Array:
+		var relics: Array = []
+		for relic_name in run["relics"]:
+			relics.append(relic_names[relic_name] if relic_name is String and relic_names.has(relic_name) else relic_name)
+		out["relics"] = relics
+	return out
 
 
 # ============================================================

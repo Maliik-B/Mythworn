@@ -6691,6 +6691,7 @@ func _test_run_save() -> void:
 	_test_run_save_round_trip()
 	_test_run_save_decaying_draw()
 	_test_run_save_events_seen()
+	_test_run_save_renames()
 	_test_run_save_continues_the_same_run()
 	await _test_run_save_each_room()
 	_test_run_save_refusals()
@@ -6803,6 +6804,57 @@ func _test_run_save_decaying_draw() -> void:
 				entry["draws"] = bad
 		_check("a draw count of %s is refused by the check" % str(bad), RunSave.check(run) != "")
 	_check("the unmodified save is accepted by the check", RunSave.check(read["run"]) == "")
+
+
+## A save from before a card or relic was renamed is read by the name it now has: the old name is carried
+## over by the alias table before the check, the card keeps its upgrade and its decayed draw count, and a
+## name in no table is left alone. The checks run the rewrite on test tables; the real tables are
+## checked for being sound.
+func _test_run_save_renames() -> void:
+	_run_with_everything()
+	RunManager.save_run()
+	var read := RunSave.read()
+	var run: Dictionary = read["run"]
+	var card_name := "The Name I Gave Myself"
+	var relic_name := String(run["relics"][0])
+	var old_card := "A Name Nobody Gave Anything"
+	var old_relic := "A Relic Nobody Made"
+	var old_run: Dictionary = run.duplicate(true)
+	old_run["deck"].append({"name": old_card, "upgraded": true, "draws": [3]})
+	old_run["relics"].append(old_relic)
+	_check("a deck holding a card name the game does not have is refused as saved",
+		RunSave.check(old_run) == "no card is called %s" % old_card)
+	var cards := {old_card: card_name}
+	var relics := {old_relic: relic_name}
+	var carried := RunSave.renamed(old_run, cards, {})
+	_check("a card's old name is carried to its new one, and the run then passes the check",
+		carried["deck"][carried["deck"].size() - 1]["name"] == card_name and carried["relics"] == old_run["relics"]
+		and RunSave.check(carried) == "no relic is called %s" % old_relic)
+	var both := RunSave.renamed(old_run, cards, relics)
+	_check("a relic's old name is carried to its new one, and the run then passes the check",
+		both["relics"][both["relics"].size() - 1] == relic_name and RunSave.check(both) == "")
+	var last: Dictionary = both["deck"][both["deck"].size() - 1]
+	_check("a carried card keeps its upgrade and its draw count",
+		last["upgraded"] == true and last["draws"] == [3] and old_run["deck"][old_run["deck"].size() - 1]["name"] == old_card)
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 7)
+	RunManager.restore_state(both)
+	var back: CardData = RunManager.current_deck[RunManager.current_deck.size() - 1]
+	_check("a continued run holds the renamed card, upgraded, with its draw count, and the renamed relic",
+		back.card_name == card_name + "+" and _draw_count(back) == 3
+		and RunManager.get_owned_relic_names().count(relic_name) == 2)
+	var untouched := RunSave.renamed(run, cards, relics)
+	_check("a run whose names are in no table is left as it was",
+		_same_value(untouched, run) and RunSave.check(untouched) == "")
+	_check("a run with a deck or relics of the wrong shape is left for the check to refuse",
+		RunSave.renamed({"deck": 5, "relics": "x"}, cards, relics) == {"deck": 5, "relics": "x"}
+		and RunSave.renamed({"deck": [5, {"name": 5}], "relics": [5]}, cards, relics)["deck"] == [5, {"name": 5}])
+	var index := CardPool.build_card_index(CharacterPool.build_emo_hybrid())
+	var tables_sound := true
+	for old in RunSave.CARD_ALIASES:
+		tables_sound = tables_sound and index.has(RunSave.CARD_ALIASES[old]) and not index.has(old)
+	for old in RunSave.RELIC_ALIASES:
+		tables_sound = tables_sound and RelicPool.get_relic_by_name(RunSave.RELIC_ALIASES[old]) != null and RelicPool.get_relic_by_name(old) == null
+	_check("every name in the real alias tables is a current name, and no old name is one", tables_sound)
 
 
 ## The events a run has been shown go through a save: the list comes back as it was, a save from
