@@ -1,4 +1,4 @@
-[gd_scene load_steps=2 format=3 uid="uid://character_select"]
+[gd_scene load_steps=2 format=3]
 
 [ext_resource type="Script" path="res://scenes/character_select/character_select_scene.gd" id="1"]
 
