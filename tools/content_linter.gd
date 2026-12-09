@@ -21,8 +21,6 @@ const EVENT_SCENE := "res://scenes/event/event_scene.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
-## The elite key `_elite` answers with its fallback, the Champion, so it holds no arm of its own.
-const ELITE_FALLBACK_KEY := "champion"
 ## What the gather must have found, so a gather that found nothing (a renamed function, a moved
 ## file) fails loudly instead of passing every rule over empty lists. Each list the rules read:
 ## its plain name, and one or two ids that exist in the game today. An anchor that is renamed or
@@ -1017,10 +1015,8 @@ func _rule_enemies_met(w: Dictionary) -> Array:
 	for key in w["encounter_keys"]:
 		if not w["compose_arms"].has(key):
 			out.append("a table names the encounter '%s' but _compose has no arm for it, so it fields a lone knight" % key)
-	# _elite falls back to the Champion for a key it holds no arm for, so the Champion's own key
-	# is the one elite key that needs no arm; any other key without one would field a Champion by mistake.
 	for key in w["elite_keys"]:
-		if key != ELITE_FALLBACK_KEY and not w["elite_arms"].has(key):
+		if not w["elite_arms"].has(key):
 			out.append("a table names the elite '%s' but _elite has no arm for it, so it fields the Champion" % key)
 	for key in w["boss_keys"]:
 		if not w["boss_arms"].has(key):

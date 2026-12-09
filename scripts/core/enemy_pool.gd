@@ -269,8 +269,8 @@ static func get_elite_encounter(difficulty_mult: float = 1.0) -> Array[EnemyData
 	return result
 
 
-## The elite a key names, built at `mult`. The key's own builder, with the Champion as the
-## fallback for a key it does not know.
+## The elite a key names, built at `mult`. The key's own builder; a key it does not know is an
+## error, and the Champion still takes the fight so a bad key never leaves the floor empty.
 static func _elite(key: String, mult: float) -> EnemyData:
 	match key:
 		"prophet":
@@ -279,6 +279,10 @@ static func _elite(key: String, mult: float) -> EnemyData:
 			return iron_verdict(mult)
 		"prelate":
 			return the_hollow_prelate(mult)
+		"champion":
+			return champion_of_the_usurper(mult)
+		_:
+			push_error("EnemyPool: route '%s' names unknown elite '%s'." % [RealmRoutes.current_key(), key])
 	return champion_of_the_usurper(mult)
 
 
