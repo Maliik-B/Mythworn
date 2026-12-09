@@ -21,6 +21,8 @@ const EVENT_SCENE := "res://scenes/event/event_scene.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
+## The elite key `_elite` answers with its fallback, the Champion, so it holds no arm of its own.
+const ELITE_FALLBACK_KEY := "champion"
 ## What the gather must have found, so a gather that found nothing (a renamed function, a moved
 ## file) fails loudly instead of passing every rule over empty lists. Each list the rules read:
 ## its plain name, and one or two ids that exist in the game today. An anchor that is renamed or
@@ -54,6 +56,10 @@ const ANCHORS := {
 	"title_awards_literal": ["titles awarded in code", ["peoples_champion"]],
 	"enemy_names": ["enemies linted", ["Sir Caedmon", "The Beast at the Stone"]],
 	"compose_arms": ["encounter arms in _compose", ["knight_solo"]],
+	"elite_keys": ["elite keys the tables name", ["prophet", "prelate"]],
+	"elite_arms": ["elite arms in _elite", ["prophet", "prelate"]],
+	"boss_keys": ["boss keys the tables name", ["caedmon"]],
+	"boss_arms": ["boss arms in _boss", ["caedmon"]],
 	"node_looks": ["map node looks", ["Combat"]],
 	"strings": ["authored strings", []],
 }
@@ -310,6 +316,10 @@ func _gather() -> Dictionary:
 	w["enemy_names_defined"] = _regex_all(pool_text, "_enemy\\(\"([^\"]+)\"", 1)
 	w["encounter_keys"] = fights["encounter_keys"]
 	w["compose_arms"] = _match_arms(pool_text, "static func _compose(", "")
+	w["elite_keys"] = fights["elite_keys"]
+	w["elite_arms"] = _match_arms(pool_text, "static func _elite(", "")
+	w["boss_keys"] = fights["boss_keys"]
+	w["boss_arms"] = _match_arms(pool_text, "static func _boss(", "")
 	w["event_fights_unbuilt"] = fights["unbuilt"]
 
 	# --- quests ---
@@ -482,7 +492,8 @@ func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
 			if not seen.has(en.enemy_name):
 				seen[en.enemy_name] = true
 				enemies.append(en)
-	return {"enemies": enemies, "encounter_keys": keys["combat"], "unbuilt": unbuilt}
+	return {"enemies": enemies, "encounter_keys": keys["combat"], "elite_keys": keys["elites"],
+		"boss_keys": keys["bosses"], "unbuilt": unbuilt}
 
 
 ## The enemies an event fight key starts, as _start_event_combat hands them to the combat (the
@@ -1006,6 +1017,14 @@ func _rule_enemies_met(w: Dictionary) -> Array:
 	for key in w["encounter_keys"]:
 		if not w["compose_arms"].has(key):
 			out.append("a table names the encounter '%s' but _compose has no arm for it, so it fields a lone knight" % key)
+	# _elite falls back to the Champion for a key it holds no arm for, so the Champion's own key
+	# is the one elite key that needs no arm; any other key without one would field a Champion by mistake.
+	for key in w["elite_keys"]:
+		if key != ELITE_FALLBACK_KEY and not w["elite_arms"].has(key):
+			out.append("a table names the elite '%s' but _elite has no arm for it, so it fields the Champion" % key)
+	for key in w["boss_keys"]:
+		if not w["boss_arms"].has(key):
+			out.append("a table names the boss '%s' but _boss has no arm for it, so it fields no boss" % key)
 	for key in w["event_fights_unbuilt"]:
 		out.append("the event scene starts the fight '%s' and the linter builds no enemies for it" % key)
 	return out
@@ -1163,6 +1182,10 @@ func _self_test(w: Dictionary) -> void:
 			x["encounter_keys"].append("a_pairing_with_no_arm")],
 		["the linter meets every enemy the pool defines and the game can field", func(x):
 			x["event_fights_unbuilt"].append("a_fight_with_no_builder")],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["elite_keys"].append("an_elite_with_no_arm")],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["boss_keys"].append("a_boss_with_no_arm")],
 	]
 	for case in cases:
 		var rule: String = case[0]
