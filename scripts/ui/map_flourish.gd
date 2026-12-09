@@ -129,6 +129,26 @@ func advance_to(seconds: float) -> void:
 	_age = maxf(_age, seconds)
 
 
+## The view's scroll when the climb began, before it lifted.
+func rest_scroll() -> float:
+	return _rest_scroll
+
+
+## Where the climb's front starts, in canvas y (up is smaller).
+func front_from() -> float:
+	return _front_from
+
+
+## How far the view can lift before the map's top edge.
+func lift_max() -> float:
+	return _lift_max
+
+
+## The line the quest's ink is drawn with, or null before the line is made.
+func line_core() -> Line2D:
+	return _line_core
+
+
 # ============================================================
 # THE REWRITE
 # ============================================================
@@ -148,12 +168,12 @@ func play_rewrite(flips: Array) -> void:
 	var times: Array[float] = []
 	var prev := -INF
 	for flip in flips:
-		var at := CLIMB_LEAD + _time_to_climb(from - flip["at"].y)
+		var at := CLIMB_LEAD + time_to_climb(from - flip["at"].y)
 		at = maxf(at, prev + FLIP_GAP)
 		times.append(at)
 		prev = at
 	var flip_len := FLIP_IN + FLIP_SWAP + FLIP_HOLD + FLIP_OUT
-	var glide_at: float = maxf(prev + flip_len, CLIMB_LEAD + _climb_time() + REWRITE_HOLD)
+	var glide_at: float = maxf(prev + flip_len, CLIMB_LEAD + climb_time() + REWRITE_HOLD)
 
 	_add_veil()
 	_veil_track(glide_at)
@@ -193,7 +213,7 @@ func play_mark(road: PackedVector2Array, lit: Array, mark: Button, swap: Callabl
 	var rise := road[0].y - road[road.size() - 1].y
 	_plan_climb(road[0].y, maxf(0.0, rise))
 	var climbs := rise > 1.0
-	var ink_len := _climb_time() if climbs else LINE_LEN
+	var ink_len := climb_time() if climbs else LINE_LEN
 	var stamp_at := LINE_AT + ink_len
 	var hit_at := stamp_at + STAMP_FALL
 	var glide_at := hit_at + MARK_HOLD
@@ -304,7 +324,8 @@ func _plan_climb(from: float, climb: float) -> void:
 		_cruise = 0.0
 
 
-func _climb_time() -> float:
+## How long the whole climb takes, in seconds.
+func climb_time() -> float:
 	return 2.0 * _ramp + _cruise
 
 
@@ -313,7 +334,7 @@ func _climbed(t: float) -> float:
 	if _climb <= 0.0 or t <= 0.0:
 		return 0.0
 	var pull := _peak / _ramp if _ramp > 0.0 else 0.0
-	var total := _climb_time()
+	var total := climb_time()
 	if t >= total:
 		return _climb
 	if t < _ramp:
@@ -325,13 +346,13 @@ func _climbed(t: float) -> float:
 
 
 ## When the front has climbed `dist`: at once for anything it starts above.
-func _time_to_climb(dist: float) -> float:
+func time_to_climb(dist: float) -> float:
 	if dist <= 0.0:
 		return 0.0
 	if dist >= _climb:
-		return _climb_time()
+		return climb_time()
 	var lo := 0.0
-	var hi := _climb_time()
+	var hi := climb_time()
 	for i in 40:
 		var mid := (lo + hi) / 2.0
 		if _climbed(mid) < dist:
@@ -347,7 +368,7 @@ func _front_at(t: float) -> float:
 
 ## How far the view has lifted `t` seconds into the climb: enough to keep the front at the reading
 ## line once the front has reached it, taken up and let go of softly, and never past the map's top.
-func _lift_at(t: float) -> float:
+func lift_at(t: float) -> float:
 	var wanted := _rest_scroll + READ_Y - _front_at(t)
 	var lift := _soft_cap(_soft_start(wanted, LIFT_KNEE), _lift_max, LIFT_KNEE)
 	return clampf(lift, 0.0, _lift_max)
@@ -378,8 +399,8 @@ func _run_climb(glide_at: float, view: ScrollContainer, start := CLIMB_LEAD) -> 
 	var climbed_by := 0.0
 	if view != null and _lift_max > 0.0 and _climb > 0.0:
 		tw.tween_interval(start)
-		tw.tween_method(func(t: float) -> void: _set_lift(_lift_at(t)), 0.0, _climb_time(), _climb_time())
-		climbed_by = start + _climb_time()
+		tw.tween_method(func(t: float) -> void: _set_lift(lift_at(t)), 0.0, climb_time(), climb_time())
+		climbed_by = start + climb_time()
 	if glide_at > climbed_by:
 		tw.tween_interval(glide_at - climbed_by)
 	tw.tween_method(_set_lift_home, 1.0, 0.0, GLIDE_HOME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)

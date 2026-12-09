@@ -5632,11 +5632,11 @@ func _test_map_flourish() -> void:
 	var in_sight := true
 	for id in map.pledge_changes:
 		var y: float = scene._get_node_center(map.nodes[id]).y
-		var on_screen: float = y - fl._rest_scroll + fl._lift_at(fl._time_to_climb(fl._front_from - y))
+		var on_screen: float = y - fl.rest_scroll() + fl.lift_at(fl.time_to_climb(fl.front_from() - y))
 		in_sight = in_sight and on_screen >= 160.0 and on_screen <= view.size.y - scene.NODE_SIZE / 2.0
 	_check("each changed node changes once it is in sight, under the header", in_sight)
-	_check("the climb starts where the map rests", fl._rest_scroll == float(view.scroll_vertical))
-	_check("the climb reaches the top of the map", is_equal_approx(fl._lift_at(fl._climb_time()), fl._lift_max))
+	_check("the climb starts where the map rests", fl.rest_scroll() == float(view.scroll_vertical))
+	_check("the climb reaches the top of the map", is_equal_approx(fl.lift_at(fl.climb_time()), fl.lift_max()))
 	var climbed := false
 	var flat := true
 	# The span is 1.6 seconds of the flourish's own time from here (its age), not of the clock.
@@ -5700,7 +5700,7 @@ func _test_map_flourish() -> void:
 		await get_tree().process_frame
 		if scene._flourish == null:
 			break
-		var line: Line2D = scene._flourish._line_core
+		var line: Line2D = scene._flourish.line_core()
 		if line != null and line.points.size() > 1:
 			inked = true
 			var head_y: float = line.points[line.points.size() - 1].y - mark_view.scroll_vertical + scene.map_canvas.position.y
