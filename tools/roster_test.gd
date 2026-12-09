@@ -45,6 +45,7 @@ func _ready() -> void:
 	_test_map_planarity()
 	_test_realm_config()
 	_test_realm_routes()
+	_test_unknown_elite_key()
 	_test_event_scheduling()
 	_test_scheduled_room()
 	_test_memory_cards()
@@ -833,6 +834,15 @@ func _test_realm_routes() -> void:
 			_check("implemented realm %s has regulars, elites, a boss and events" % realm.realm_id, ready_to_ship)
 		elif not ready_to_ship:
 			print("  PENDING %s is not a whole realm yet: its table is empty or only an edge" % realm.realm_id)
+
+
+## An elite key no arm of `_elite` knows is named as an error, and the Champion still takes the
+## fight, so a mistyped key never leaves a floor without one.
+func _test_unknown_elite_key() -> void:
+	print("  (one ERROR line follows, on purpose: the route names the unknown elite 'no_such_elite')")
+	var fielded: EnemyData = EnemyPool._elite("no_such_elite", 1.0)
+	_check("an unknown elite key still fields the Champion",
+		fielded != null and fielded.enemy_name == EnemyPool.champion_of_the_usurper(1.0).enemy_name)
 
 
 ## The realm-config system: neutral by default, and the knobs flow through: enemy difficulty
