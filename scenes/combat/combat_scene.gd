@@ -40,7 +40,6 @@ var continue_btn: Button
 var _main_container: MarginContainer
 var _shake_tween: Tween  # the one screen shake running, so a second replaces it (_screen_shake)
 var _block_icon_tex: AtlasTexture = null  # the Defend card's shield, cropped (_block_icon_texture)
-var _hover_popup: PanelContainer
 var _hover_note: HoverNote  # the one panel for statuses and powers: hover shows, a click pins
 var _last_play_ms := -100000  # when a card last played, for the double-click guard
 
@@ -1447,7 +1446,6 @@ func _start_drag(card: CardData, event: InputEvent) -> void:
 	if not panel:
 		return
 	_dragging_card = card
-	_hide_card_hover()
 	var start_pos = panel.global_position
 	_drag_offset = event.global_position - start_pos if event is InputEventMouseButton else panel.size / 2.0
 	panel.get_parent().remove_child(panel)
@@ -3212,182 +3210,6 @@ func _animate_hp_bar(bar: ProgressBar, new_value: float) -> void:
 		else:
 			# Heal: trail catches up instantly
 			trail.value = new_value
-
-
-# ============================================================
-# CARD HOVER DETAIL POPUP
-# ============================================================
-
-func _show_card_hover(card: CardData, source_panel: PanelContainer) -> void:
-	_hide_card_hover()
-	_hover_popup = PanelContainer.new()
-	_hover_popup.custom_minimum_size = Vector2(260, 340)
-	_hover_popup.z_index = 50
-	_hover_popup.mouse_filter = Control.MOUSE_FILTER_IGNORE
-
-	var style = StyleBoxFlat.new()
-	style.set_corner_radius_all(10)
-	style.set_border_width_all(3)
-	style.content_margin_left = 16
-	style.content_margin_right = 16
-	style.content_margin_top = 14
-	style.content_margin_bottom = 14
-	match card.card_type:
-		CardData.CardType.ATTACK:
-			style.bg_color = Color(0.25, 0.08, 0.06, 0.97)
-			style.border_color = Color(1.0, 0.3, 0.2)
-		CardData.CardType.SKILL:
-			style.bg_color = Color(0.06, 0.1, 0.28, 0.97)
-			style.border_color = Color(0.25, 0.5, 1.0)
-		CardData.CardType.POWER:
-			style.bg_color = Color(0.25, 0.22, 0.04, 0.97)
-			style.border_color = Color(1.0, 0.85, 0.15)
-
-	# Upgraded card green border tint
-	if card.upgraded:
-		style.border_color = style.border_color.lerp(Color(0.3, 0.9, 0.3), 0.5)
-
-	_hover_popup.add_theme_stylebox_override("panel", style)
-
-	var vbox = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 8)
-	_hover_popup.add_child(vbox)
-
-	# Cost circle
-	var cost_lbl = Label.new()
-	cost_lbl.text = card.cost_label() + " Energy"
-	cost_lbl.add_theme_font_size_override("font_size", 20)
-	cost_lbl.add_theme_color_override("font_color", Color(0.95, 0.9, 0.3))
-	cost_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(cost_lbl)
-
-	# Name
-	var name_lbl = Label.new()
-	name_lbl.text = card.card_name
-	name_lbl.add_theme_font_size_override("font_size", 26)
-	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(name_lbl)
-
-	# Type + Rarity
-	var type_names = ["Attack", "Skill", "Power"]
-	var rarity_names = ["Starter", "Common", "Uncommon", "Rare"]
-	var rarity_colors = [Color(0.5, 0.5, 0.5), Color(0.55, 0.55, 0.55), Color(0.3, 0.7, 0.9), Color(0.95, 0.8, 0.2)]
-	var tr_lbl = Label.new()
-	tr_lbl.text = "%s - %s" % [type_names[card.card_type], rarity_names[card.rarity]]
-	tr_lbl.add_theme_font_size_override("font_size", 15)
-	tr_lbl.add_theme_color_override("font_color", rarity_colors[card.rarity])
-	tr_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(tr_lbl)
-
-	# Personality
-	if card.personality != CardData.PersonalityType.NEUTRAL:
-		var pers_lbl = Label.new()
-		pers_lbl.text = _get_personality_label(card.personality)
-		pers_lbl.add_theme_font_size_override("font_size", 14)
-		pers_lbl.add_theme_color_override("font_color", _get_personality_color(card.personality))
-		pers_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		vbox.add_child(pers_lbl)
-
-	# Art area
-	var art = PanelContainer.new()
-	art.custom_minimum_size = Vector2(0, 60)
-	var art_s = StyleBoxFlat.new()
-	art_s.set_corner_radius_all(6)
-	art_s.content_margin_top = 8
-	art_s.content_margin_bottom = 8
-	match card.card_type:
-		CardData.CardType.ATTACK:
-			art_s.bg_color = Color(0.4, 0.1, 0.08)
-		CardData.CardType.SKILL:
-			art_s.bg_color = Color(0.08, 0.15, 0.35)
-		CardData.CardType.POWER:
-			art_s.bg_color = Color(0.35, 0.28, 0.06)
-	art.add_theme_stylebox_override("panel", art_s)
-	var icon_file2 = CardVisuals.icon_path(card.card_name)
-	if icon_file2 != "":
-		var art_icon = TextureRect.new()
-		art_icon.texture = load(icon_file2)
-		art_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		art_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		art_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		art_icon.custom_minimum_size = Vector2(48, 48)
-		art.add_child(art_icon)
-	else:
-		var art_lbl = Label.new()
-		match card.card_type:
-			CardData.CardType.ATTACK: art_lbl.text = "⚔"
-			CardData.CardType.SKILL: art_lbl.text = "◆"
-			CardData.CardType.POWER: art_lbl.text = "★"
-		art_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		art_lbl.add_theme_font_size_override("font_size", 32)
-		art_lbl.add_theme_color_override("font_color", style.border_color.lightened(0.3))
-		art.add_child(art_lbl)
-	vbox.add_child(art)
-
-	# Description
-	var desc = Label.new()
-	if combat_engine and combat_engine.player_stats:
-		desc.text = card.get_modified_description(combat_engine.player_stats)
-	else:
-		desc.text = card.get_generated_description()
-	desc.add_theme_font_size_override("font_size", 18)
-	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD
-	vbox.add_child(desc)
-
-	# Optional flavor text (hover popup uses larger font for legibility)
-	if card.flavor_text != "":
-		var flavor = Label.new()
-		flavor.text = card.flavor_text
-		flavor.add_theme_font_size_override("font_size", 13)
-		flavor.add_theme_color_override("font_color", Color(0.65, 0.6, 0.54))
-		flavor.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		flavor.autowrap_mode = TextServer.AUTOWRAP_WORD
-		vbox.add_child(flavor)
-
-	# Exhaust tag
-	if card.exhaust:
-		var ex = Label.new()
-		ex.text = "Exhaust"
-		ex.add_theme_font_size_override("font_size", 14)
-		ex.add_theme_color_override("font_color", Color(0.7, 0.4, 0.4))
-		ex.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		vbox.add_child(ex)
-
-	# Target type
-	var target_lbl = Label.new()
-	match card.target_type:
-		CardData.TargetType.SINGLE_ENEMY: target_lbl.text = "Target: Single Enemy"
-		CardData.TargetType.ALL_ENEMIES: target_lbl.text = "Target: All Enemies"
-		CardData.TargetType.SELF: target_lbl.text = "Target: Self"
-		_: target_lbl.text = ""
-	if target_lbl.text:
-		target_lbl.add_theme_font_size_override("font_size", 13)
-		target_lbl.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
-		target_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		vbox.add_child(target_lbl)
-
-	_ignore_mouse_recursive(_hover_popup)
-
-	# Position above the source card
-	add_child(_hover_popup)
-	await get_tree().process_frame
-	if not is_instance_valid(source_panel) or not is_instance_valid(_hover_popup):
-		if is_instance_valid(_hover_popup):
-			_hover_popup.queue_free()
-			_hover_popup = null
-		return
-	var pos = source_panel.global_position
-	_hover_popup.global_position = Vector2(
-		clampf(pos.x - 50, 10, 1920 - _hover_popup.size.x - 10),
-		maxf(10, pos.y - _hover_popup.size.y - 10)
-	)
-
-
-func _hide_card_hover() -> void:
-	if _hover_popup:
-		_hover_popup.queue_free()
-		_hover_popup = null
 
 
 # ============================================================
