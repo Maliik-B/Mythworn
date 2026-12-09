@@ -90,6 +90,7 @@ func _ready() -> void:
 	_test_profile_intro()
 	_test_tools_keep_off_the_players_files()
 	_test_dev_runs_save_apart()
+	_test_scene_argument_forms()
 	_test_pause_menu_settings()
 	await _test_vn_setting_lines()
 	await _test_entry_trade()
@@ -2292,9 +2293,28 @@ func _test_dev_runs_save_apart() -> void:
 	_check("a headless run keeps to the hold on the player's paths in the main checkout and in a worktree",
 		RunSave.dev_dir_for(tool, main, false, true, true, "Fable") == ""
 		and RunSave.dev_dir_for("", main, true, true, true, "Fable-f9c") == "")
-	_check("the suite's own run, headless from a worktree, is on the player's paths under the hold",
+	_check("the suite's own headless run is on the player's paths under the hold",
 		RunSave.path == RunSave.DEFAULT_PATH and ProfileManager.SAVE_PATH == "user://profile.cfg"
 		and RunSave.runtime_dev_dir() == "")
+
+
+## A scene argument reaches the run as a uid, a res:// path, a path relative to the project folder or a
+## full path on disk, depending on whether the editor or a shell passed it. Each form names the same
+## scene as a res:// path, and a uid the project does not know is left as it came.
+func _test_scene_argument_forms() -> void:
+	var main := "res://scenes/splash/splash_scene.tscn"
+	var with_uid := "res://scenes/combat/combat_scene.tscn"
+	var uid_text := ResourceUID.id_to_text(ResourceLoader.get_resource_uid(with_uid))
+	_check("a scene argument that is empty stays empty", RunSave._scene_path("") == "")
+	_check("a scene argument that is a res:// path is returned as it is", RunSave._scene_path(main) == main)
+	_check("a scene argument that is a scene's uid becomes its res:// path",
+		uid_text.begins_with("uid://") and RunSave._scene_path(uid_text) == with_uid)
+	_check("a scene argument that is a uid the project does not know is returned as it is",
+		RunSave._scene_path("uid://notaknownuid") == "uid://notaknownuid")
+	_check("a scene argument that is the scene's full path on disk becomes its res:// path",
+		RunSave._scene_path(ProjectSettings.globalize_path(main)) == main)
+	_check("a scene argument that is a path relative to the project folder becomes its res:// path",
+		RunSave._scene_path("scenes/splash/splash_scene.tscn") == main)
 
 
 ## The pause menu's four settings controls are the game's settings: each handler changes the profile's value
