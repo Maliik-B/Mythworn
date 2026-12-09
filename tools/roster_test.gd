@@ -4764,13 +4764,6 @@ func _test_act_one_seats_swept() -> void:
 		% [maps, no_huntsman, no_record], maps == 900 and no_huntsman == 0 and no_record == 0)
 
 
-## The forgotten relics. Six dormant forms roll in the reward pool, each naming a woken
-## form one rarity up that never rolls; the offer is guaranteed while the keeper carries none; a
-## record site builds one waking option per dormant relic carried and none otherwise; waking
-## replaces the relic in place; the engine applies a woken relic's second effect, the girdle's
-## ward and the scabbard's guard; and a record site is seated late in every act.
-## The node painter, the map peek and the legend all read MapNode.look(), so what it returns is
-## what the player can see. A payoff must be indistinguishable until armed.
 ## The crossing's switch is off by default, and while it is off no map seats one, so no seed rolls a
 ## crossing in the game. The map is the same map either way, the seat aside.
 func _test_crossing_switch() -> void:
@@ -5170,6 +5163,8 @@ func _dead_ends(map: MapData) -> Array:
 	return out
 
 
+## The node painter, the map peek and the legend all read MapNode.look(), so what it returns is
+## what the player can see. A payoff must be indistinguishable until armed.
 func _test_map_node_looks() -> void:
 	print("-- Map node looks --")
 	var plain := MapNode.new()
@@ -6172,6 +6167,11 @@ func _same_words(face: Dictionary, whole: String) -> bool:
 	return a == b
 
 
+## The forgotten relics. Six dormant forms roll in the reward pool, each naming a woken
+## form one rarity up that never rolls; the offer is guaranteed while the keeper carries none; a
+## record site builds one waking option per dormant relic carried and none otherwise; waking
+## replaces the relic in place; the engine applies a woken relic's second effect, the girdle's
+## ward and the scabbard's guard; and a record site is seated late in every act.
 func _test_forgotten_relics() -> void:
 	_reset_consumable_state()
 	RunManager.relics.clear()
