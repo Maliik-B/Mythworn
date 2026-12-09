@@ -265,16 +265,46 @@ static func get_elite_encounter(difficulty_mult: float = 1.0) -> Array[EnemyData
 		RngManager.shuffle(bag, RngManager.enemy_rng)
 		_elite_bags[route] = bag
 	var pick: String = bag.pop_back()
-	match pick:
-		"prophet":
-			result.append(false_prophet(mult))
-		"verdict":
-			result.append(iron_verdict(mult))
-		"prelate":
-			result.append(the_hollow_prelate(mult))
-		_:
-			result.append(champion_of_the_usurper(mult))
+	result.append(_elite(pick, mult))
 	return result
+
+
+## The elite a key names, built at `mult`. The key's own builder, with the Champion as the
+## fallback for a key it does not know.
+static func _elite(key: String, mult: float) -> EnemyData:
+	match key:
+		"prophet":
+			return false_prophet(mult)
+		"verdict":
+			return iron_verdict(mult)
+		"prelate":
+			return the_hollow_prelate(mult)
+	return champion_of_the_usurper(mult)
+
+
+## Every encounter key the tables name, over every route and each once, in table order: "combat"
+## (an opener and the regular rows), "elites" and "bosses". The tables read as data, so nothing is
+## drawn and no random stream moves; a tool that checks every fight the game can field reads this
+## and builds each key with _compose, _elite and _boss.
+static func table_keys() -> Dictionary:
+	var out := {"combat": [], "elites": [], "bosses": []}
+	for realm_id in _TABLES:
+		for config_id in _TABLES[realm_id]:
+			var row: Dictionary = _TABLES[realm_id][config_id]
+			var combat: Array = []
+			if row.has("opener"):
+				combat.append(row["opener"])
+			for entry in row.get("combat", []):
+				combat.append(entry[0])
+			for key in combat:
+				if not out["combat"].has(key):
+					out["combat"].append(key)
+			for key in row.get("elites", []):
+				if not out["elites"].has(key):
+					out["elites"].append(key)
+			if row.has("boss") and not out["bosses"].has(row["boss"]):
+				out["bosses"].append(row["boss"])
+	return out
 
 
 ## Clears per-run encounter memory, the elite shuffle-bags and the last-combat keys, so
@@ -337,11 +367,17 @@ static func get_boss(difficulty_mult: float = 1.0) -> Array[EnemyData]:
 	var row := _row_with("boss")
 	if row.is_empty():
 		return result
-	match row["boss"]:
+	return _boss(row["boss"], _act_mult() * difficulty_mult)
+
+
+## The boss a key names, built at `mult`; nothing for a key it does not know.
+static func _boss(key: String, mult: float) -> Array[EnemyData]:
+	var result: Array[EnemyData] = []
+	match key:
 		"caedmon":
-			result.append(sir_caedmon(_act_mult() * difficulty_mult))
+			result.append(sir_caedmon(mult))
 		_:
-			push_error("EnemyPool: route '%s' names unknown boss '%s'." % [RealmRoutes.current_key(), row["boss"]])
+			push_error("EnemyPool: route '%s' names unknown boss '%s'." % [RealmRoutes.current_key(), key])
 	return result
 
 

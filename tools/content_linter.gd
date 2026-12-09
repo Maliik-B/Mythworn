@@ -19,6 +19,7 @@ const DEFINITION_FILES: Array[String] = [
 ]
 const EVENT_SCENE := "res://scenes/event/event_scene.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
+const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
 
 ## Findings the linter reports and records here. Key = "<rule>: <finding>", value = why it
@@ -252,7 +253,9 @@ func _gather() -> Dictionary:
 			for e in c.get_active_effects():
 				if e is AddCardEffect:
 					add_effects.append(_add_effect_record("card:" + c.card_name, e))
-	for en in _all_enemies():
+	var pool_text: String = texts.get(ENEMY_POOL, "")
+	var fights := _all_enemies(w["combat_keys_known"], pool_text)
+	for en in fights["enemies"]:
 		var moves: Array = en.moves.duplicate()
 		for ms in en.phase_movesets:
 			moves.append_array(ms)
@@ -261,6 +264,14 @@ func _gather() -> Dictionary:
 				if e is AddCardEffect:
 					add_effects.append(_add_effect_record("enemy:%s/%s" % [en.enemy_name, m.move_name], e))
 	w["add_effects"] = add_effects
+	var linted_names: Array = []
+	for en in fights["enemies"]:
+		linted_names.append(en.enemy_name)
+	w["enemy_names"] = linted_names
+	w["enemy_names_defined"] = _regex_all(pool_text, "_enemy\\(\"([^\"]+)\"", 1)
+	w["encounter_keys"] = fights["encounter_keys"]
+	w["compose_arms"] = _match_arms(pool_text, "static func _compose(", "")
+	w["event_fights_unbuilt"] = fights["unbuilt"]
 
 	# --- quests ---
 	w["quests_completed"] = _regex_all_texts(texts, "complete_quest\\(&\"(\\w+)\"\\)")
@@ -328,15 +339,15 @@ func _without_span(source: String, start: String) -> String:
 	return source.substr(0, i) + source.substr(j)
 
 
-## The ids on the arms of the first match statement in the named function: `&"x":` lines, indented
-## with tabs or spaces.
-func _match_arms(source: String, func_start: String) -> Array:
+## The ids on the arms of the first match statement in the named function: `&"x":` lines (or
+## `"x":` lines for a match on a String, with `prefix` empty), indented with tabs or spaces.
+func _match_arms(source: String, func_start: String, prefix := "&") -> Array:
 	var i := source.find(func_start)
 	if i < 0:
 		return []
 	var body := source.substr(i, _func_end(source, i + func_start.length()) - i)
 	var out: Array = []
-	for id in _regex_all(body, "(?m)^[ \\t]+&\"(\\w+)\":", 1):
+	for id in _regex_all(body, "(?m)^[ \\t]+" + prefix + "\"(\\w+)\":", 1):
 		out.append(id)
 	return out
 
@@ -390,14 +401,60 @@ func _add_effect_record(where: String, e: AddCardEffect) -> Dictionary:
 	return {"where": where, "resolves": resolves}
 
 
-func _all_enemies() -> Array:
-	var out: Array = []
-	for i in 6:
-		out.append_array(EnemyPool.get_combat_encounter(i))
-	for i in 4:
-		out.append_array(EnemyPool.get_elite_encounter())
-	out.append_array(EnemyPool.get_boss())
-	return out
+## Every enemy the game can field, each once by name: every encounter the tables name (the
+## openers and regular rows, the elites, the bosses), every composition `_compose` holds an arm for
+## (so a fight built and not yet seated is met too), and every fight an event can start, given as
+## the event scene's combat keys. Nothing is drawn, so no random stream moves. Returns
+## "enemies", "encounter_keys" (the table's regular keys) and "unbuilt" (event fight keys this
+## function builds no enemies for).
+func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
+	var keys := EnemyPool.table_keys()
+	var groups: Array = []
+	for key in keys["combat"]:
+		groups.append(EnemyPool._compose(key, 1.0))
+	for key in keys["elites"]:
+		groups.append([EnemyPool._elite(key, 1.0)])
+	for key in keys["bosses"]:
+		groups.append(EnemyPool._boss(key, 1.0))
+	for key in _match_arms(pool_text, "static func _compose(", ""):
+		if not keys["combat"].has(key):
+			groups.append(EnemyPool._compose(key, 1.0))
+	var unbuilt: Array = []
+	for key in event_fight_keys:
+		var fight := _event_fight(key)
+		if fight.is_empty():
+			unbuilt.append(key)
+		groups.append(fight)
+	var enemies: Array = []
+	var seen := {}
+	for group in groups:
+		for en in group:
+			if not seen.has(en.enemy_name):
+				seen[en.enemy_name] = true
+				enemies.append(en)
+	return {"enemies": enemies, "encounter_keys": keys["combat"], "unbuilt": unbuilt}
+
+
+## The enemies an event fight key starts, as _start_event_combat hands them to the combat (the
+## act is 1 and the poisoned band's dose is the one a chalice carries). Empty for a key it does
+## not know.
+func _event_fight(key: String) -> Array:
+	match key:
+		"sword_guardian":
+			return EnemyPool.get_sword_guardian()
+		"raider_band":
+			return EnemyPool.get_raider_band()
+		"raider_band_poisoned":
+			return EnemyPool.get_raider_band_poisoned(4)
+		"chapel_beast":
+			return [EnemyPool.the_shattered_choir()]
+		"haugbui_force":
+			return EnemyPool.get_haugbui(false)
+		"haugbui_gift":
+			return EnemyPool.get_haugbui(true)
+		"barrow_warden":
+			return EnemyPool.get_barrow_warden()
+	return []
 
 
 ## Generates act-1 Camelot maps and records where the seated nodes landed. The crossing is switched
@@ -549,6 +606,7 @@ func _run_rules(w: Dictionary) -> Dictionary:
 	out["memory cards have a source and card ids resolve"] = _rule_cards(w)
 	out["card names are unique across the pools that share a name space"] = _rule_card_names(w)
 	out["authored text has no em dash"] = _rule_em_dash(w)
+	out["the linter meets every enemy the pool defines and the game can field"] = _rule_enemies_met(w)
 	return out
 
 
@@ -889,6 +947,19 @@ func _rule_card_names(w: Dictionary) -> Array:
 	return out
 
 
+func _rule_enemies_met(w: Dictionary) -> Array:
+	var out: Array = []
+	for n in w["enemy_names_defined"]:
+		if not w["enemy_names"].has(n):
+			out.append("the pool defines the enemy '%s' and the linter never met it" % n)
+	for key in w["encounter_keys"]:
+		if not w["compose_arms"].has(key):
+			out.append("a table names the encounter '%s' but _compose has no arm for it, so it fields a lone knight" % key)
+	for key in w["event_fights_unbuilt"]:
+		out.append("the event scene starts the fight '%s' and the linter builds no enemies for it" % key)
+	return out
+
+
 func _rule_em_dash(w: Dictionary) -> Array:
 	var out: Array = []
 	for pair in w["strings"]:
@@ -959,6 +1030,12 @@ func _self_test(w: Dictionary) -> void:
 			x["card_names"]["generic"].append(x["card_names"]["emo_primary"][0])],
 		["authored text has no em dash", func(x):
 			x["strings"].append(["seed", "a line %s with a dash" % String.chr(0x2014)])],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["enemy_names_defined"].append("An Enemy Nothing Builds")],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["encounter_keys"].append("a_pairing_with_no_arm")],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["event_fights_unbuilt"].append("a_fight_with_no_builder")],
 	]
 	for case in cases:
 		var rule: String = case[0]
