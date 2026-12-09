@@ -10,6 +10,10 @@ static var GROUNDED: PowerData
 static var OVERFLOW: PowerData
 static var WHIPLASH: PowerData
 
+## Every power the registry has made, in the order it made them. A power added to _static_init joins
+## this list through _make, so whatever reads the game's terms finds it with no other edit.
+static var ALL: Array[PowerData] = []
+
 ## How far Detachment cools Passion toward center each turn (additive, volatility-scaled).
 const DETACHMENT_DRIFT := 8
 ## Strength gained per Detachment stack each turn.
@@ -40,4 +44,5 @@ static func _make(id: StringName, n: String, desc: String) -> PowerData:
 	p.id = id
 	p.power_name = n
 	p.description = desc
+	ALL.append(p)
 	return p

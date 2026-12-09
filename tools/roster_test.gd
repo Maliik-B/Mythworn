@@ -134,6 +134,7 @@ func _ready() -> void:
 	await _test_run_save()
 	_test_music()
 	await _test_combat_notes()
+	await _test_coverage()
 	_test_scene_scripts_compile()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -6082,7 +6083,7 @@ func _old_keywords(card: CardData) -> Array:
 ## A card's text is what its face shows out of combat (CardData.get_face_text: its rules, its Passion
 ## sentences, its Trick reminder), for the card as printed and, where it differs, upgraded. Flavor
 ## is not read: the face does not carry it.
-func _glossary_gather() -> void:
+func _glossary_gather(extra_sources: Array = [], quiet := false) -> Dictionary:
 	var sources: Array = []  # [label, text]
 	var cards := _glossary_cards()
 	for card in cards:
@@ -6092,6 +6093,7 @@ func _glossary_gather() -> void:
 		var up_words := _face_words(up)
 		if up_words != base:
 			sources.append(["card " + up.card_name, up_words])
+	sources.append_array(extra_sources)
 	var relic_count := 0
 	var names := {}
 	for pool in [RelicPool._build_pool(), RelicPool._build_woken_pool(), RelicPool._build_quest_pool(),
@@ -6102,7 +6104,7 @@ func _glossary_gather() -> void:
 			names[relic.relic_name] = true
 			if relic.short_name != "":
 				names[relic.short_name] = true
-	var powers: Array = [Powers.DETACHMENT, Powers.CONVICTION, Powers.GROUNDED, Powers.OVERFLOW, Powers.WHIPLASH]
+	var powers: Array = Powers.ALL
 	for power in powers:
 		sources.append(["power " + power.power_name, power.description])
 		names[power.power_name] = true
@@ -6152,6 +6154,8 @@ func _glossary_gather() -> void:
 				found[word] = {"texts": 0, "example": String(source[0])}
 			found[word]["texts"] += 1
 
+	if quiet:
+		return found
 	var rows: Array = found.keys()
 	rows.sort_custom(func(a, b):
 		if found[a]["texts"] != found[b]["texts"]:
@@ -6169,6 +6173,7 @@ func _glossary_gather() -> void:
 			"yes" if has_it else "NO", found[word]["example"]])
 	print("  %d words named, %d in the glossary, %d lacking: %s" % [
 		rows.size(), rows.size() - lacking.size(), lacking.size(), ", ".join(lacking)])
+	return found
 
 
 ## The face's words in one string: rules, Passion sentences, Trick reminder.
@@ -6226,6 +6231,8 @@ func _glossary_fights() -> Array:
 func _test_combat_notes() -> void:
 	print("-- Combat notes --")
 	_test_note_links()
+	_check("the power registry lists the five powers, each once, in the order they are made",
+		Powers.ALL.size() == 5 and Powers.ALL[0] == Powers.DETACHMENT and Powers.ALL[4] == Powers.WHIPLASH)
 
 	var window_before := get_window().size
 	var scene: Control = await _combat_scene_in(Vector2i(1920, 1080), 616161)
@@ -6719,6 +6726,319 @@ func _test_hand_and_inspect(scene: Control) -> void:
 		worst == "")
 	_check("Inner Fire's right-click view holds the face of the card it adds, once, and that face carries no links of its own",
 		fire_faces == 1)
+
+
+# -- Coverage: a new element, status, power, term or effect without a note fails the suite ----------
+
+## Words the game's card, relic, power and status text use mid-sentence that are not terms, each with
+## why. (The words in the text that the glossary does not explain.)
+const NOT_TERMS := {
+	"HP": "the number on screen, read off itself",
+	"Gold": "the run's money, shown on the map's header",
+	"ALL": "emphasis in 'ALL enemies'",
+	"Max": "part of 'Max HP'",
+	"Sight": "one of Excalibur's two modes, named by the relic's own page",
+	"Sword": "one of Excalibur's two modes, named by the relic's own page",
+	"Neve": "a name: a person",
+	"Camelot": "a name: a realm",
+	"Records": "a name: Bram's records",
+}
+
+## What on the combat screen needs no note, each with why: [label, reason, matcher(scene, control)].
+## A control that has a note (it, or something above it, is marked) is not listed here.
+func _needs_none() -> Array:
+	return [
+		["the Powers:, Effects: and Pack: captions", "each names the row beside it",
+			func(_scene: Node, c: Control) -> bool: return c is Label and c.text in ["Powers:", "Effects:", "Pack:"]],
+		["your HP", "it reads off itself",
+			func(scene: Node, c: Control) -> bool: return c == scene.hp_label],
+		["the Passion readout", "its hover overview and its click-through page are its note",
+			func(scene: Node, c: Control) -> bool: return c == scene.passion_label],
+		["an enemy's name", "it reads off itself",
+			func(_scene: Node, c: Control) -> bool: return _inside_named(c, "EnemyName")],
+		["an enemy's HP bar and its numbers", "they read off themselves",
+			func(_scene: Node, c: Control) -> bool: return _inside_named(c, "HPBarContainer") and c.name != "Block"],
+		["an enemy's body", "it has no words of its own, and aiming is taught by the drag",
+			func(_scene: Node, c: Control) -> bool: return _inside_named(c, "Place")],
+		["the stage", "scenery: nothing to point at",
+			func(scene: Node, c: Control) -> bool: return scene._stage != null and scene._stage.is_ancestor_of(c)],
+		["a hand card", "no note, by design: its terms are in the right-click view",
+			func(scene: Node, c: Control) -> bool:
+				for panel in scene.card_nodes.values():
+					if panel == c or panel.is_ancestor_of(c):
+						return true
+				return false],
+		["the combat log, the turn banner, damage numbers, a boss's line and the drag hint",
+			"nothing to point at: each is itself the words",
+			func(scene: Node, c: Control) -> bool:
+				return c == scene.log_text or c == scene._stage_line or c == scene._drag_hint \
+					or (c is Label and c.get_parent() == scene and c.z_index == 20)],
+	]
+
+
+func _inside_named(c: Node, node_name: String) -> bool:
+	var n: Node = c
+	while n != null:
+		if n.name == node_name:
+			return true
+		n = n.get_parent()
+	return false
+
+
+## Whether `c` shows words or a picture.
+func _speaks(c: Control) -> bool:
+	if c is Label:
+		return c.text != ""
+	if c is Button:
+		return c.text != "" or c.icon != null
+	if c is RichTextLabel:
+		return c.text != ""
+	if c is TextureRect:
+		return c.texture != null
+	return false
+
+
+## The words and pictures of the live screen that have neither a note nor an entry on the needs-none
+## list, one description each, and how many each entry of the list matched (into `matched`).
+func _uncovered_controls(scene: Node, matched: Dictionary) -> PackedStringArray:
+	var out: PackedStringArray = []
+	var rules := _needs_none()
+	var stack: Array = [scene]
+	while not stack.is_empty():
+		var node: Node = stack.pop_back()
+		for child in node.get_children():
+			stack.append(child)
+		if not (node is Control) or not node.is_visible_in_tree() or not _speaks(node):
+			continue
+		var marked := false
+		var n: Node = node
+		while n != null and n != scene.get_parent():
+			if n.is_in_group(HoverNote.GROUP):
+				marked = true
+				break
+			n = n.get_parent()
+		matched["marked"] = matched.get("marked", 0) + (1 if marked else 0)
+		if marked:
+			continue
+		var found_rule := false
+		for rule in rules:
+			if rule[2].call(scene, node):
+				matched[rule[0]] = matched.get(rule[0], 0) + 1
+				found_rule = true
+				break
+		if not found_rule:
+			out.append("%s (%s)" % [node.get_path(), node.text if "text" in node else node.get_class()])
+	return out
+
+
+## The statuses and powers the game's cards and enemy moves carry that the glossary has no entry for
+## (a status or power that is not in the registry has none), and the words it does have for each.
+func _uncovered_statuses_and_powers(extra_cards: Array) -> PackedStringArray:
+	var out: PackedStringArray = []
+	var statuses: Array = StatusEffects.ALL.duplicate()
+	var powers: Array = Powers.ALL.duplicate()
+	var cards: Array = _glossary_cards()
+	cards.append_array(extra_cards)
+	var effect_lists: Array = []
+	for card in cards:
+		effect_lists.append(card.get_active_effects())
+		effect_lists.append(_upgraded_copy(card).get_active_effects())
+	for group in _glossary_fights():
+		for enemy in group:
+			for move in enemy.moves:
+				effect_lists.append(move.effects)
+			for pair in enemy.starting_statuses:
+				statuses.append(pair[0])
+	for effects in effect_lists:
+		for effect in effects:
+			if effect is StatusApplyEffect and effect.status_effect != null:
+				statuses.append(effect.status_effect)
+			elif effect is GainPowerEffect and effect.power != null:
+				powers.append(effect.power)
+	for status in statuses:
+		var entry: Dictionary = Glossary.find(status.effect_name)
+		if entry.is_empty() or entry["text"] != status.description:
+			if not (status.effect_name in out):
+				out.append(status.effect_name)
+	for power in powers:
+		var entry: Dictionary = Glossary.find(power.power_name)
+		if entry.is_empty() or entry["text"] != power.description:
+			if not (power.power_name in out):
+				out.append(power.power_name)
+	return out
+
+
+## Every effect class a move or a card can carry, with whether an enemy's move can say it in a
+## sentence and what the card shows for it.
+const EFFECT_COVERAGE := {
+	"AddCardEffect": [true, "the card it gives is a face in the right-click view"],
+	"BlockEffect": [true, "Block's box"],
+	"DamageEffect": [true, "its words are on the face; a pierce adds Pierce's box"],
+	"StatusApplyEffect": [true, "the status's own box"],
+	"HealEffect": [true, "its words are on the face: Heal N HP"],
+	"PassionEffect": [true, "Passion's box"],
+	"PassionCenterEffect": [true, "Passion's box"],
+	"EnergyEffect": [false, "Energy's box when it gives Energy"],
+	"GainPowerEffect": [false, "Power's box, and the power's own words are on the face"],
+	"DrawEffect": [false, "its words are on the face, in plain words with no term to explain"],
+	"CombatFlagEffect": [false, "its words are on the face, in plain words with no term to explain"],
+	"StripBlockEffect": [false, "its words are on the face, in plain words with no term to explain"],
+	"DiscardToHandEffect": [false, "its words are on the face, in plain words with no term to explain"],
+	"ExhaustToHandEffect": [false, "its words are on the face, in plain words with no term to explain"],
+}
+
+
+## The effect classes (by name) that nothing covers: files in the effects folder with no entry above,
+## effects on an enemy's move with no sentence, and effects on a card whose class has no entry.
+func _uncovered_effects(extra_names: Array, extra_moves: Array, extra_cards: Array) -> PackedStringArray:
+	var out: PackedStringArray = []
+	var names: Array = extra_names.duplicate()
+	for file in DirAccess.get_files_at("res://scripts/core/effects"):
+		if file.ends_with(".gd"):
+			var text := FileAccess.get_file_as_string("res://scripts/core/effects/" + file)
+			var declared := RegEx.create_from_string("class_name\\s+(\\w+)").search(text)
+			if declared != null:
+				names.append(declared.get_string(1))
+	for effect_class in names:
+		if not EFFECT_COVERAGE.has(effect_class) and not (effect_class in out):
+			out.append(effect_class)
+	var stats := CombatantStats.new()
+	var hit := func(effect: DamageEffect) -> int: return effect.value
+	var moves: Array = extra_moves.duplicate()
+	for group in _glossary_fights():
+		for enemy in group:
+			moves.append_array(enemy.moves)
+	for move in moves:
+		for effect in move.effects:
+			var effect_class: String = effect.get_script().get_global_name()
+			var sentence := Glossary.intent_sentence(effect, stats, hit)
+			if sentence == "" and effect is AddCardEffect:
+				sentence = Glossary.added_card_line(move)
+			if (sentence == "" or not EFFECT_COVERAGE.get(effect_class, [false])[0]) and not (effect_class in out):
+				out.append(effect_class)
+	var cards: Array = _glossary_cards()
+	cards.append_array(extra_cards)
+	for card in cards:
+		for effect in card.get_active_effects():
+			var effect_class: String = effect.get_script().get_global_name()
+			if not EFFECT_COVERAGE.has(effect_class) and not (effect_class in out):
+				out.append(effect_class)
+	return out
+
+
+## The four coverage checks, each with a planted gap that fails it and is then taken away.
+func _test_coverage() -> void:
+	print("-- coverage: every element, term, status, power and effect has a note or a reason --")
+	# (a) every capitalised word the game's text uses is a glossary term or on the not-a-term list.
+	var found: Dictionary = _glossary_gather([], true)
+	var uncovered_words := _uncovered_words(found)
+	var planted_words := _uncovered_words(_glossary_gather([["card Planted", "Deal 5 damage. Gain Zeal."]], true))
+	var stale := PackedStringArray()
+	for word in NOT_TERMS:
+		if not found.has(word):
+			stale.append(word)
+	print("  (a) %d words named in card, relic, power and status text; %d are glossary terms, %d are not terms:" % [
+		found.size(), found.size() - NOT_TERMS.size(), NOT_TERMS.size()])
+	for word in NOT_TERMS:
+		print("      %-8s not a term: %s" % [word, NOT_TERMS[word]])
+	_check("every word the game's text names is a glossary term or on the not-a-term list; a planted word fails, and the list holds only words still used",
+		uncovered_words.is_empty() and Array(planted_words) == ["Zeal"] and stale.is_empty())
+
+	# (b) every word and picture on a live combat screen has a note or is on the needs-none list.
+	var scene: Control = await _combat_scene_in(Vector2i(1920, 1080), 777001)
+	var eng: CombatEngine = scene.combat_engine
+	_set_up_the_walk(scene, eng)
+	for i in 3:
+		await get_tree().process_frame
+	var matched := {}
+	var loose := _uncovered_controls(scene, matched)
+	var stray := Label.new()
+	stray.text = "Stray"
+	scene.add_child(stray)
+	var planted_loose := _uncovered_controls(scene, {})
+	stray.free()
+	print("  (b) the live screen: %d words and pictures with a note above them; the rest by the needs-none list:" % matched.get("marked", 0))
+	for rule in _needs_none():
+		print("      %-60s %3d  (%s)" % [rule[0], matched.get(rule[0], 0), rule[1]])
+	if not loose.is_empty():
+		print("    uncovered: ", loose)
+	_check("every word and picture on a live combat screen is marked or on the needs-none list; a planted unmarked label fails",
+		loose.is_empty() and planted_loose.size() == 1 and planted_loose[0].find("Stray") != -1
+		and matched.get("marked", 0) > 10)
+	scene.queue_free()
+	await get_tree().process_frame
+
+	# (c) every status and power the cards, moves and registries carry has a glossary entry.
+	var phantom_status := StatusEffectData.new()
+	phantom_status.effect_name = "Planted"
+	phantom_status.description = "Not in the registry."
+	var plant_card := _neutral_attack("Plant", 1, 3)
+	plant_card.effects.append(_status_effect(phantom_status, 1, false))
+	var phantom_power := PowerData.new()
+	phantom_power.power_name = "Phantom"
+	phantom_power.description = "Not in the registry."
+	var power_effect := GainPowerEffect.new()
+	power_effect.power = phantom_power
+	plant_card.effects.append(power_effect)
+	var lacking := _uncovered_statuses_and_powers([])
+	var planted_lacking := _uncovered_statuses_and_powers([plant_card])
+	print("  (c) %d statuses and %d powers in the registries, and every one on a card or a move, have an entry with their own words" % [
+		StatusEffects.ALL.size(), Powers.ALL.size()])
+	_check("every status and power on a card, a move or in a registry has a glossary entry with its own words; a planted status and a planted power fail",
+		lacking.is_empty() and Array(planted_lacking) == ["Planted", "Phantom"])
+
+	# (d) every effect class a move or a card can carry has a sentence or a reason.
+	var bare_move := _enemy_move("Bare", EnemyMove.IntentType.ATTACK, [CardEffect.new()])
+	var bare_card := _neutral_attack("Bare Card", 1, 3)
+	bare_card.effects.append(CardEffect.new())
+	var effects_open := _uncovered_effects([], [], [])
+	print("  (d) the effect classes, with whether a move says them and what a card shows:")
+	for effect_class in EFFECT_COVERAGE:
+		print("      %-22s move sentence: %-3s  card: %s" % [effect_class,
+			"yes" if EFFECT_COVERAGE[effect_class][0] else "no", EFFECT_COVERAGE[effect_class][1]])
+	_check("every effect class has an entry, every effect on an enemy's move has a sentence, and every card's effect class is covered",
+		effects_open.is_empty())
+	_check("a planted effect class with no entry, a planted move effect with no sentence and a planted card effect each fail",
+		Array(_uncovered_effects(["PhantomEffect"], [], [])) == ["PhantomEffect"]
+		and Array(_uncovered_effects([], [bare_move], [])) == ["CardEffect"]
+		and Array(_uncovered_effects([], [], [bare_card])) == ["CardEffect"])
+
+
+## A screen for the walk: an attack, a debuff and a Defend intent; Block on both sides; a status on
+## each side and a power; a hand with a Trick, an Exhaust and a pole card.
+func _set_up_the_walk(scene: Control, eng: CombatEngine) -> void:
+	var intents := ["Pike Thrust", "Sap Will", "Shroud"]
+	for i in 3:
+		var foe: EnemyCombatState = eng.enemies[i]
+		for move in foe.enemy_data.moves:
+			if move.move_name == intents[i]:
+				foe.current_intent = move
+	eng.enemies[0].stats.apply_status(StatusEffects.WEAK, 1)
+	eng.enemies[1].stats.block = 4
+	eng.player_stats.block = 5
+	eng.player_stats.apply_status(StatusEffects.VULNERABLE, 1)
+	eng.player_stats.add_power(Powers.DETACHMENT, 1)
+	var trick := _neutral_attack("Trick Probe", 1, 4)
+	trick.trick = true
+	var exhaust := _neutral_attack("Exhaust Probe", 1, 4)
+	exhaust.exhaust = true
+	eng.piles.hand.clear()
+	eng.piles.hand.append(trick)
+	eng.piles.hand.append(exhaust)
+	for card in CardPool.build_emo_primary_pool():
+		if card.personality == CardData.PersonalityType.PRIMARY:
+			eng.piles.hand.append(card.duplicate_card())
+			break
+	scene._refresh_ui()
+
+
+## The words of `found` that are neither a glossary term nor on the not-a-term list.
+func _uncovered_words(found: Dictionary) -> PackedStringArray:
+	var out: PackedStringArray = []
+	for word in found:
+		if not Glossary.has(word) and not NOT_TERMS.has(word):
+			out.append(word)
+	return out
 
 
 ## Caedmon's phase change is restaged, and the fight is held for it (decided 10 Nov): from

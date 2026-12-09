@@ -114,6 +114,14 @@ static func passion() -> Dictionary:
 	return {"name": "Passion", "text": PASSION_TEXT}
 
 
+## Every power in the registry as a term: its own name and description, as its chip shows them.
+static func powers() -> Array:
+	var out: Array = []
+	for power in Powers.ALL:
+		out.append({"name": power.power_name, "text": power.description, "kind": "Power"})
+	return out
+
+
 ## One Passion tier as a term: where it starts and ends for this character, and what it does to each
 ## pole's cards (the percentages are CombatEngine's own constants).
 static func tier(which: int) -> Dictionary:
@@ -150,7 +158,7 @@ static func _thresholds() -> Array:
 
 
 ## Every term the game has: the statuses, then Block, Exhaust and Trick, then Energy, Passion and its
-## five tiers, Pierce and Power. Trick's text is per card, so here it is empty and marked `per_card`;
+## five tiers, Pierce, Power and each power in the registry. Trick's text is per card, so here it is empty and marked `per_card`;
 ## ask trick(card) for the words.
 static func terms() -> Array:
 	var out: Array = statuses()
@@ -164,6 +172,7 @@ static func terms() -> Array:
 		out.append(tier(which))
 	out.append(pierce())
 	out.append(power())
+	out.append_array(powers())
 	return out
 
 
