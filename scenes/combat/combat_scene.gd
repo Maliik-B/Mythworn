@@ -1014,9 +1014,12 @@ func _on_pile_clicked(pile_name: String) -> void:
 
 	var cards: Array = []
 	var title: String
+	var caption := ""
 	match pile_name:
 		"draw":
-			cards = combat_engine.piles.draw_pile.duplicate()
+			var view := _draw_pile_view()
+			cards = view["cards"]
+			caption = view["caption"]
 			title = "Draw Pile"
 		"discard":
 			cards = combat_engine.piles.discard_pile.duplicate()
@@ -1025,10 +1028,26 @@ func _on_pile_clicked(pile_name: String) -> void:
 			cards = combat_engine.piles.exhaust_pile.duplicate()
 			title = "Exhaust Pile"
 
-	_show_pile_popup(title, cards)
+	_show_pile_popup(title, cards, caption)
 
 
-func _show_pile_popup(title: String, cards: Array) -> void:
+## The line under the draw pile popup's title: what the list is, since it is not the pile's order.
+const DRAW_PILE_CAPTION := "The cards are shown by type, then name."
+const PILE_CAPTION_ROOM := 31.0  # one line of the caption's size and the gap under it
+
+
+## The draw pile as its popup shows it: the cards sorted by type then name, so the list never gives
+## away the order they will be drawn in, and the caption that says so. This is the one place that
+## decides it: an effect that shows the true draw order would change this function, keeping the
+## stored order and giving its own caption.
+func _draw_pile_view() -> Dictionary:
+	return {
+		"cards": DeckOrder.sorted(combat_engine.piles.draw_pile),
+		"caption": DRAW_PILE_CAPTION,
+	}
+
+
+func _show_pile_popup(title: String, cards: Array, caption: String = "") -> void:
 	pile_popup = PanelContainer.new()
 	var style = StyleBoxFlat.new()
 	style.bg_color = Color(0.09, 0.085, 0.078, 0.97)
@@ -1064,6 +1083,19 @@ func _show_pile_popup(title: String, cards: Array) -> void:
 	close_btn.add_theme_font_size_override("font_size", 18)
 	close_btn.pressed.connect(_close_pile_popup)
 	header.add_child(close_btn)
+
+	# What the list is, when it is not the order of the pile
+	if caption != "":
+		var caption_lbl := Label.new()
+		caption_lbl.name = "PileCaption"
+		caption_lbl.text = caption
+		caption_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		caption_lbl.custom_minimum_size.x = 1.0
+		caption_lbl.add_theme_font_size_override("font_size", 14)
+		caption_lbl.add_theme_color_override("font_color", Color(0.6, 0.58, 0.52))
+		vbox.add_child(caption_lbl)
+		# The line takes its own room, so the list under it keeps the height it had without one.
+		pile_popup.custom_minimum_size.y += PILE_CAPTION_ROOM
 
 	# Card type breakdown
 	var pile_type_counts := {CardData.CardType.ATTACK: 0, CardData.CardType.SKILL: 0, CardData.CardType.POWER: 0}

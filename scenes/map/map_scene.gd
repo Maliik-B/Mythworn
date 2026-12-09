@@ -1515,13 +1515,8 @@ func _show_deck_popup() -> void:
 	passion_btn.pressed.connect(func(): PassionInfographic.open_modal(self))
 	content.add_child(passion_btn)
 
-	# Sort cards by type then name
-	var sorted_deck = RunManager.current_deck.duplicate()
-	sorted_deck.sort_custom(func(a, b):
-		if a.card_type != b.card_type:
-			return a.card_type < b.card_type
-		return a.card_name < b.card_name
-	)
+	# Sorted by type then name (and then by the face), the same order the combat draw pile shows
+	var sorted_deck := DeckOrder.sorted(RunManager.current_deck)
 
 	var grid = GridContainer.new()
 	grid.columns = DECK_GRID_COLUMNS

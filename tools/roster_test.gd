@@ -104,6 +104,7 @@ func _ready() -> void:
 	await _test_combat_won_once()
 	await _test_enemy_died_once()
 	_test_draw_sound_spacing()
+	await _test_draw_pile_popup()
 	await _test_relic_chime()
 	_test_card_number_counts_flat_bonuses()
 	_test_inner_fire_copies_itself()
@@ -3967,6 +3968,149 @@ func _neutral_attack(card_name: String, cost: int, dmg: int) -> CardData:
 	e.value = dmg
 	c.effects.append(e)
 	return c
+
+
+## The draw pile's popup lists the cards sorted by type then name, never in draw order, and says so;
+## the discard and exhaust popups keep the order their cards went there; the map's deck viewer and the
+## draw pile share one order.
+func _test_draw_pile_popup() -> void:
+	print("-- The draw pile is shown sorted --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 140140)
+	RunManager.pending_enemies.clear()
+	RunManager.pending_enemies.append(EnemyPool.realm_shade())
+	var scene = load("res://scenes/combat/combat_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	for i in 4:
+		await get_tree().process_frame
+	var eng: CombatEngine = scene.combat_engine
+
+	# A pile with ties and a hand-upgraded copy that keeps its name, so only the face tells it apart.
+	var base: Array[CardData] = CharacterPool.emo_starting_deck()
+	var marked: CardData = base[0].duplicate_card()
+	marked.upgraded = true
+	base.append(marked)
+	var plus: CardData = base[0].duplicate_card()
+	plus.upgrade_card()
+	base.append(plus)
+	var orders: Array = []
+	var forward: Array[CardData] = []
+	forward.assign(base)
+	orders.append(forward)
+	var backward: Array[CardData] = []
+	backward.assign(base)
+	backward.reverse()
+	orders.append(backward)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 1400
+	for i in 3:
+		var shuffled: Array[CardData] = []
+		shuffled.assign(base)
+		RngManager.shuffle(shuffled, rng)
+		orders.append(shuffled)
+
+	var looks := func(a: Array, b: Array) -> bool:
+		if a.size() != b.size():
+			return false
+		for i in a.size():
+			if a[i].card_name != b[i].card_name or DeckOrder.compare(a[i], b[i]) != 0:
+				return false
+		return true
+	var first_view: Array = []
+	var same_for_every_order := true
+	var sorted_ok := true
+	var untouched := true
+	var plain_first := true
+	for pile in orders:
+		eng.piles.draw_pile.assign(pile)
+		var stored := _deck_names(eng.piles.draw_pile)
+		var view: Dictionary = scene._draw_pile_view()
+		untouched = untouched and _deck_names(eng.piles.draw_pile) == stored
+		var cards: Array = view["cards"]
+		if first_view.is_empty():
+			first_view = cards
+		elif not looks.call(first_view, cards):
+			same_for_every_order = false
+		for i in range(1, cards.size()):
+			var a: CardData = cards[i - 1]
+			var b: CardData = cards[i]
+			if a.card_type > b.card_type or (a.card_type == b.card_type and a.card_name > b.card_name):
+				sorted_ok = false
+		# The hand-upgraded copy sits after the plain card of its own name, whatever the pile order.
+		var plain_at := -1
+		var marked_at := -1
+		for i in cards.size():
+			if cards[i].card_name == base[0].card_name:
+				if cards[i].upgraded:
+					marked_at = i
+				elif plain_at < 0:
+					plain_at = i
+		plain_first = plain_first and plain_at >= 0 and marked_at > plain_at
+	_check("the draw pile's view is the same list for five orders of one pile", same_for_every_order and not first_view.is_empty())
+	_check("the draw pile's view is sorted by type, then name", sorted_ok)
+	_check("an upgraded copy keeps its place after the plain card whatever the pile order", plain_first)
+	_check("taking the view leaves the stored pile as it was", untouched)
+	_check("the view carries the caption", scene._draw_pile_view()["caption"] == scene.DRAW_PILE_CAPTION
+		and scene.DRAW_PILE_CAPTION != "" and scene.DRAW_PILE_CAPTION.find(String.chr(0x2014)) == -1)
+
+	# The popups: the draw pile's caption and sorted list; the discard and exhaust pile's own order.
+	var popup_names := func() -> PackedStringArray:
+		var names := PackedStringArray()
+		var grid: GridContainer = null
+		for node in scene.pile_popup.find_children("*", "GridContainer", true, false):
+			grid = node
+		if grid == null:
+			return names
+		for panel in grid.get_children():
+			var text: String = panel.get_child(0).get_child(0).text
+			names.append(text.substr(text.find("] ") + 2))
+		return names
+	eng.piles.draw_pile.assign(backward)
+	scene._on_pile_clicked("draw")
+	var caption: Label = scene.pile_popup.find_child("PileCaption", true, false)
+	_check("the draw pile popup carries the caption", caption != null and caption.text == scene.DRAW_PILE_CAPTION)
+	var shown: PackedStringArray = popup_names.call()
+	var want := PackedStringArray()
+	for card in DeckOrder.sorted(backward):
+		want.append(card.card_name)
+	_check("the draw pile popup lists the sorted cards", shown == want and shown.size() == backward.size())
+	scene._close_pile_popup()
+
+	var scrambled: Array[CardData] = []
+	for pick in [5, 0, 7, 2, 9]:
+		scrambled.append(base[pick])
+	eng.piles.discard_pile.assign(scrambled)
+	eng.piles.exhaust_pile.assign(scrambled)
+	for pile_name in ["discard", "exhaust"]:
+		scene._on_pile_clicked(pile_name)
+		var shown_here: PackedStringArray = popup_names.call()
+		_check("the %s popup lists its cards in pile order" % pile_name, shown_here == _deck_names(scrambled))
+		_check("the %s popup carries no caption" % pile_name, scene.pile_popup.find_child("PileCaption", true, false) == null)
+		scene._close_pile_popup()
+	scene.queue_free()
+	await get_tree().process_frame
+
+	# The map's deck viewer gives the same order as the draw pile for the same cards.
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 140141)
+	RunManager.realm_config = RealmConfig.new()
+	RunManager.current_map = null
+	RunManager.current_deck.assign(backward)
+	var map_scene = load("res://scenes/map/map_scene.tscn").instantiate()
+	get_tree().root.add_child(map_scene)
+	for i in 3:
+		await get_tree().process_frame
+	map_scene._show_deck_popup()
+	var in_viewer: Array = []
+	for grid in map_scene.popup_overlay.find_children("*", "GridContainer", true, false):
+		for holder in grid.get_children():
+			for link in holder.gui_input.get_connections():
+				var bound: Array = link["callable"].get_bound_arguments()
+				if not bound.is_empty() and bound[0] is CardData:
+					in_viewer.append(bound[0])
+	_check("the map's deck viewer lists every card of the deck", in_viewer.size() == backward.size())
+	_check("the map's deck viewer and the draw pile give the same order",
+		looks.call(in_viewer, first_view))
+	map_scene.queue_free()
+	await get_tree().process_frame
 
 
 # ============================================================
