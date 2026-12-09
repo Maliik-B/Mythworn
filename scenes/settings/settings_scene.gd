@@ -5,6 +5,7 @@ extends Control
 
 var _music_slider: HSlider
 var _sfx_slider: HSlider
+var _mute_check: CheckButton
 var _fullscreen_check: CheckButton
 var _shake_check: CheckButton
 var _intro_check: CheckButton
@@ -68,6 +69,12 @@ func _build_ui() -> void:
 	# SFX Volume
 	_sfx_slider = _add_slider_row(content, "SFX Volume", ProfileManager.sfx_volume)
 	_sfx_slider.value_changed.connect(_on_sfx_volume_changed)
+
+	# Mute: all sound at once, the sliders above keeping their values. The key (PauseMenu.MUTE_KEY)
+	# works here too, and the toggle follows it.
+	_mute_check = _add_toggle_row(content, PauseMenu.mute_label(), ProfileManager.muted)
+	_mute_check.toggled.connect(_on_mute_toggled)
+	ProfileManager.muted_changed.connect(_on_muted_changed)
 
 	# Fullscreen
 	_fullscreen_check = _add_toggle_row(content, "Fullscreen", ProfileManager.fullscreen)
@@ -193,6 +200,14 @@ func _on_music_volume_changed(value: float) -> void:
 
 func _on_sfx_volume_changed(value: float) -> void:
 	ProfileManager.set_sfx_volume(value)
+
+
+func _on_mute_toggled(toggled_on: bool) -> void:
+	ProfileManager.set_muted(toggled_on)
+
+
+func _on_muted_changed(is_muted: bool) -> void:
+	_mute_check.set_pressed_no_signal(is_muted)
 
 
 func _on_fullscreen_toggled(toggled_on: bool) -> void:

@@ -92,9 +92,11 @@ func _ready() -> void:
 	_test_dev_runs_save_apart()
 	_test_scene_argument_forms()
 	_test_pause_menu_settings()
+	await _test_mute()
 	await _test_vn_setting_lines()
 	await _test_character_select_deck_count()
 	await _test_entry_trade()
+	await _test_vn_skip()
 	_test_boss_reward()
 	await _test_frozen_skips()
 	await _test_chilled_freeze()
@@ -2461,6 +2463,171 @@ func _test_entry_trade() -> void:
 	await get_tree().process_frame
 	RunManager.pending_vn = null
 	RunManager.passion.current_value = saved
+
+
+## The page turns: a skip passes the rest of a scene to its last line, the running head ends on the
+## last setting line passed, a scene with choices shows them at once with nothing chosen, and the mark
+## shows only while there is something to pass. The key acts on release.
+func _test_vn_skip() -> void:
+	var cairn := CharacterPool.build_emo_hybrid()
+	var sendoff := VNPool.build_sendoff(cairn)
+	var last_line := -1
+	for i in sendoff.beats.size():
+		if not sendoff.beats[i].setting:
+			last_line = i
+	var last_place := ""
+	for i in last_line:
+		if sendoff.beats[i].setting:
+			last_place = sendoff.beats[i].text
+	RunManager.pending_vn = sendoff
+	var scene: Control = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	_check("the skip mark shows on a scene's first line",
+		scene._skip_btn.visible and scene._beat_index == 1)
+	var press := InputEventKey.new()
+	press.keycode = scene.SKIP_KEY
+	press.pressed = true
+	scene._input(press)
+	_check("the skip key passes nothing on its press", scene._beat_index == 1)
+	var release := InputEventKey.new()
+	release.keycode = scene.SKIP_KEY
+	release.pressed = false
+	scene._input(release)
+	_check("the skip key passes the scene on its release, to the last line, the head set to the last place passed",
+		scene._beat_index == last_line and scene._head_label.text == last_place
+		and scene._text_label.text == sendoff.beats[last_line].text)
+	_check("a scene without choices waits on the click that ends it after a skip",
+		scene._prompt_label.visible and not scene._at_choices and not scene._finishing
+		and sendoff.choices.is_empty())
+	_check("the skip mark is hidden on the last line", not scene._skip_btn.visible)
+	var held: int = scene._beat_index
+	scene._skip()
+	scene._input(release)
+	_check("a skip on the last line passes nothing", scene._beat_index == held)
+	scene.queue_free()
+	await get_tree().process_frame
+
+	# A release whose press was never seen here (a key held through a scene change) passes nothing.
+	RunManager.pending_vn = VNPool.build_sendoff(cairn)
+	scene = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	scene._input(release)
+	_check("a key released without its press seen passes nothing", scene._beat_index == 1)
+	# The mark acts as a button on release, and its press is not also a click that turns the page.
+	await get_tree().process_frame
+	var on_mark := InputEventMouseButton.new()
+	on_mark.button_index = MOUSE_BUTTON_LEFT
+	on_mark.pressed = true
+	on_mark.position = scene._skip_btn.get_global_rect().get_center()
+	scene._input(on_mark)
+	_check("a press on the skip mark does not turn the page", scene._beat_index == 1)
+	scene._skip_btn.pressed.emit()
+	_check("the skip mark passes the scene", scene._beat_index == last_line)
+	scene.queue_free()
+	await get_tree().process_frame
+
+	# A scene with choices: the choices show at once with the last line, and nothing is chosen.
+	var entry := VNPool.build_camelot_entry()
+	var config_before := RunSave.config_to_dict(RunManager.realm_config)
+	var config_object: RealmConfig = RunManager.realm_config
+	RunManager.pending_vn = entry
+	scene = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	var shown: bool = scene._skip_btn.visible
+	scene._skip()
+	await get_tree().process_frame
+	_check("a skip on a scene with choices shows the choices with the last line, and the mark is gone",
+		shown and scene._at_choices and scene._choices_box.visible
+		and scene._choices_box.get_child_count() == entry.choices.size()
+		and scene._text_label.text == entry.beats[entry.beats.size() - 1].text
+		and not scene._skip_btn.visible and not scene._prompt_label.visible)
+	_check("a skip on a scene with choices applies no realm configuration",
+		RunManager.realm_config == config_object
+		and RunSave.config_to_dict(RunManager.realm_config) == config_before
+		and not scene._finishing)
+	scene.queue_free()
+	await get_tree().process_frame
+	RunManager.pending_vn = null
+
+
+## The master mute: it is a saved setting, it silences the master bus and leaves the Music and SFX
+## volumes as they were, unmuting restores them, and the key toggles it from any scene. Both settings
+## screens start from it and follow it.
+func _test_mute() -> void:
+	var old_path := ProfileManager.path
+	var old_muted := ProfileManager.muted
+	var old_volumes := [ProfileManager.music_volume, ProfileManager.sfx_volume]
+	ProfileManager.path = PROFILE_TEST_PATH
+	ProfileManager.set_muted(false)
+	ProfileManager.set_music_volume(35.0)
+	ProfileManager.set_sfx_volume(45.0)
+	var master := AudioServer.get_bus_index("Master")
+	var music := AudioServer.get_bus_index("Music")
+	var music_db := AudioServer.get_bus_volume_db(music)
+	_check("the master bus is not muted before the mute is set", master >= 0 and not AudioServer.is_bus_mute(master))
+	ProfileManager.set_muted(true)
+	_check("muting silences the master bus and leaves the volume sliders' values as they were",
+		AudioServer.is_bus_mute(master) and ProfileManager.music_volume == 35.0
+		and ProfileManager.sfx_volume == 45.0 and AudioServer.get_bus_volume_db(music) == music_db)
+	var saved := ConfigFile.new()
+	saved.load(PROFILE_TEST_PATH)
+	_check("the mute is saved in the profile",
+		bool(saved.get_value(ProfileManager.SECTION_SETTINGS, "muted", false)))
+	ProfileManager.muted = false
+	AudioServer.set_bus_mute(master, false)
+	ProfileManager.load_profile()
+	ProfileManager.apply_audio_settings()
+	_check("a saved mute is read back and applied at launch",
+		ProfileManager.muted and AudioServer.is_bus_mute(master))
+	ProfileManager.set_muted(false)
+	_check("unmuting restores what the sliders say",
+		not AudioServer.is_bus_mute(master) and ProfileManager.music_volume == 35.0
+		and ProfileManager.sfx_volume == 45.0 and AudioServer.get_bus_volume_db(music) == music_db)
+
+	# The key toggles it on release only, and the pause menu's toggle follows.
+	var key := InputEventKey.new()
+	key.keycode = PauseMenu.MUTE_KEY
+	key.pressed = true
+	PauseMenu._unhandled_input(key)
+	_check("the mute key does nothing on its press", not ProfileManager.muted)
+	key = InputEventKey.new()
+	key.keycode = PauseMenu.MUTE_KEY
+	key.pressed = false
+	PauseMenu._unhandled_input(key)
+	_check("the mute key toggles the mute on its release, and the pause menu's toggle shows it",
+		ProfileManager.muted and AudioServer.is_bus_mute(master) and PauseMenu._mute_check.button_pressed)
+	PauseMenu._unhandled_input(key)
+	_check("the mute key toggles it back, and the pause menu's toggle follows",
+		not ProfileManager.muted and not AudioServer.is_bus_mute(master) and not PauseMenu._mute_check.button_pressed)
+	PauseMenu._on_mute_toggled(true)
+	PauseMenu._show_settings()
+	_check("the pause menu's toggle sets the mute, and the panel opens showing it",
+		ProfileManager.muted and PauseMenu._mute_check.button_pressed)
+	PauseMenu._showing_settings = false
+	PauseMenu._settings_container.visible = false
+	PauseMenu._main_buttons_container.visible = true
+
+	# The title's settings screen starts from the profile, follows the key, and sets the mute.
+	var scene: Control = load("res://scenes/settings/settings_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	_check("the title's settings screen opens showing the mute", scene._mute_check.button_pressed)
+	PauseMenu._unhandled_input(key)
+	_check("the title's settings screen follows the mute key", not scene._mute_check.button_pressed)
+	scene._on_mute_toggled(true)
+	_check("the title's settings toggle sets the mute", ProfileManager.muted and AudioServer.is_bus_mute(master))
+	scene.queue_free()
+	await get_tree().process_frame
+
+	ProfileManager.set_muted(old_muted)
+	ProfileManager.set_music_volume(old_volumes[0])
+	ProfileManager.set_sfx_volume(old_volumes[1])
+	ProfileManager.path = old_path
+	ProfileManager.apply_audio_settings()
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
 
 
 func _count_elites(map: MapData) -> int:

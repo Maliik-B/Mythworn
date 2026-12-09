@@ -38,6 +38,12 @@ var music_volume: float = 100.0
 var sfx_volume: float = 100.0
 var fullscreen: bool = false
 var screen_shake: bool = true
+## True silences the master bus. The Music and SFX volumes keep their values underneath, so unmuting
+## brings back exactly what the sliders say.
+var muted: bool = false
+
+## Fires when the mute changes, so a settings control that is open shows the new state at once.
+signal muted_changed(is_muted: bool)
 
 
 func _ready() -> void:
@@ -58,6 +64,7 @@ func load_profile() -> void:
 	sfx_volume = float(cfg.get_value(SECTION_SETTINGS, "sfx_volume", 100.0))
 	fullscreen = bool(cfg.get_value(SECTION_SETTINGS, "fullscreen", false))
 	screen_shake = bool(cfg.get_value(SECTION_SETTINGS, "screen_shake", true))
+	muted = bool(cfg.get_value(SECTION_SETTINGS, "muted", false))
 
 
 static func _start_path() -> String:
@@ -83,6 +90,7 @@ func save_profile() -> void:
 	cfg.set_value(SECTION_SETTINGS, "sfx_volume", sfx_volume)
 	cfg.set_value(SECTION_SETTINGS, "fullscreen", fullscreen)
 	cfg.set_value(SECTION_SETTINGS, "screen_shake", screen_shake)
+	cfg.set_value(SECTION_SETTINGS, "muted", muted)
 	cfg.save(path)
 
 
@@ -90,9 +98,12 @@ func save_profile() -> void:
 # Settings application + setters (apply live AND persist)
 # ============================================================
 
-## Applies the stored music/SFX volumes to the audio buses. Called at launch and whenever
-## a volume changes, so the buses always match the persisted prefs.
+## Applies the stored music/SFX volumes and the mute to the audio buses. Called at launch and whenever
+## one changes, so the buses always match the persisted prefs.
 func apply_audio_settings() -> void:
+	var master := AudioServer.get_bus_index("Master")
+	if master >= 0:
+		AudioServer.set_bus_mute(master, muted)
 	_apply_bus_volume("Music", music_volume)
 	_apply_bus_volume("SFX", sfx_volume)
 
@@ -124,6 +135,20 @@ func set_sfx_volume(v: float) -> void:
 	sfx_volume = clampf(v, 0.0, 100.0)
 	_apply_bus_volume("SFX", sfx_volume)
 	save_profile()
+
+
+## The master mute: silences every bus at once without touching the volume sliders. Persisted.
+func set_muted(enabled: bool) -> void:
+	if muted == enabled:
+		return
+	muted = enabled
+	apply_audio_settings()
+	save_profile()
+	muted_changed.emit(muted)
+
+
+func toggle_muted() -> void:
+	set_muted(not muted)
 
 
 func set_fullscreen(enabled: bool) -> void:

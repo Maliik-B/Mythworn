@@ -14,6 +14,11 @@ const PANEL_HEIGHT := 260.0
 const DETAIL_COLOR := Color(0.9, 0.8, 0.4)
 const DETAIL_FONT_SIZE := 16
 const DETAIL_WIDTH := 1300.0
+# The mark that passes the rest of the scene, set in the click prompt's ink at the panel's corner, and
+# the key that does the same. Both act on release, and neither shows where there is nothing left to pass.
+const SKIP_KEY := KEY_TAB
+const SKIP_INK := Color(1, 1, 1, 0.5)
+const SKIP_INK_HOVER := Color(1, 1, 1, 0.85)
 
 var _vn: VNData
 var _next_scene: String = "res://scenes/map/map_scene.tscn"
@@ -24,6 +29,8 @@ var _finishing: bool = false
 var _speaker_label: Label
 var _text_label: RichTextLabel
 var _prompt_label: Label
+var _skip_btn: Button
+var _skip_key_down := false
 var _choices_box: VBoxContainer
 var _head: Control
 var _head_label: Label
@@ -107,16 +114,43 @@ func _build_ui() -> void:
 	_text_label.add_theme_font_size_override("normal_font_size", 20)
 	vbox.add_child(_text_label)
 
+	# The prompt and the skip mark share the panel's bottom row. The mark has a slot of its own, so the
+	# prompt keeps its place whether the mark shows or not.
+	var prompt_row := HBoxContainer.new()
+	prompt_row.add_theme_constant_override("separation", 24)
+	vbox.add_child(prompt_row)
 	_prompt_label = Label.new()
 	_prompt_label.text = "▸  click to continue"
 	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_prompt_label.modulate = Color(1, 1, 1, 0.5)
-	vbox.add_child(_prompt_label)
+	_prompt_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prompt_row.add_child(_prompt_label)
+	prompt_row.add_child(_build_skip_mark())
 
 	_choices_box = VBoxContainer.new()
 	_choices_box.add_theme_constant_override("separation", 8)
 	_choices_box.visible = false
 	vbox.add_child(_choices_box)
+
+
+## The skip mark: a flat button in the prompt's ink, in a slot as wide as the mark, so hiding it moves nothing.
+## It takes no focus, so the accept key never presses it, and a press dragged off it passes nothing.
+func _build_skip_mark() -> Control:
+	_skip_btn = Button.new()
+	_skip_btn.text = "▸▸  skip scene (%s)" % OS.get_keycode_string(SKIP_KEY)
+	_skip_btn.flat = true
+	_skip_btn.focus_mode = Control.FOCUS_NONE
+	_skip_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_skip_btn.add_theme_color_override("font_color", SKIP_INK)
+	_skip_btn.add_theme_color_override("font_hover_color", SKIP_INK_HOVER)
+	_skip_btn.add_theme_color_override("font_pressed_color", SKIP_INK_HOVER)
+	_skip_btn.add_theme_color_override("font_focus_color", SKIP_INK)
+	_skip_btn.pressed.connect(_skip)
+	var slot := Control.new()
+	slot.custom_minimum_size = _skip_btn.get_minimum_size()
+	slot.add_child(_skip_btn)
+	_skip_btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	return slot
 
 
 func _head_rule() -> ColorRect:
@@ -150,6 +184,7 @@ func _show_beat(idx: int) -> void:
 		_speaker_label.visible = false
 		_text_label.text = ""
 		_prompt_label.visible = _vn.choices.is_empty()
+		_refresh_skip()
 		return
 	_beat_index = idx
 	var beat: VNData.VNBeat = _vn.beats[idx]
@@ -160,14 +195,63 @@ func _show_beat(idx: int) -> void:
 	var last := idx >= _vn.beats.size() - 1
 	# Hide the "click to continue" prompt only when the next input is a choice, not a click.
 	_prompt_label.visible = not (last and not _vn.choices.is_empty())
+	_refresh_skip()
+
+
+## The last beat that is a line, not a setting: where a skip lands. -1 for a scene of settings only.
+func _last_ordinary_beat() -> int:
+	for i in range(_vn.beats.size() - 1, -1, -1):
+		if not _vn.beats[i].setting:
+			return i
+	return -1
+
+
+## True while there is a beat ahead of the one shown to pass: not at the choices, not finishing, not on
+## the last line (the closing line a choice's outcome makes is that, too).
+func _can_skip() -> bool:
+	return not _at_choices and not _finishing and _last_ordinary_beat() > _beat_index
+
+
+func _refresh_skip() -> void:
+	_skip_btn.visible = _can_skip()
+
+
+## Passes the rest of the scene to its last line. The running head ends on the last setting line passed,
+## as if each had been read. A scene with choices shows them at once, with that last line; nothing is
+## chosen and no realm configuration is applied. A scene without choices waits on the click that ends it.
+func _skip() -> void:
+	if not _can_skip():
+		return
+	var last := _last_ordinary_beat()
+	var place := -1
+	for i in range(_beat_index + 1, last):
+		if _vn.beats[i].setting:
+			place = i
+	if place >= 0:
+		_set_head(_vn.beats[place].text)
+	_show_beat(last)
+	if last == _vn.beats.size() - 1 and not _vn.choices.is_empty():
+		_show_choices()
 
 
 func _input(event: InputEvent) -> void:
 	if _at_choices or _finishing:
 		return
+	# The key acts on release; a release is taken only if its press was seen here, so a key held down
+	# through a scene change passes nothing.
+	if event is InputEventKey and event.keycode == SKIP_KEY and not event.echo:
+		if event.pressed:
+			_skip_key_down = true
+		elif _skip_key_down:
+			_skip_key_down = false
+			_skip()
+		return
 	var advance := false
 	if event is InputEventMouseButton and event.pressed \
 			and event.button_index == MOUSE_BUTTON_LEFT:
+		# A press on the skip mark is the mark's own, never also a click that turns the page.
+		if _skip_btn.visible and _skip_btn.get_global_rect().has_point(event.position):
+			return
 		advance = true
 	elif event.is_action_pressed("ui_accept"):
 		advance = true
@@ -187,6 +271,7 @@ func _advance() -> void:
 func _show_choices() -> void:
 	_at_choices = true
 	_prompt_label.visible = false
+	_refresh_skip()
 	for c in _vn.choices:
 		var btn := Button.new()
 		btn.add_theme_font_size_override("font_size", 20)
@@ -251,6 +336,7 @@ func _finish() -> void:
 	if _finishing:
 		return
 	_finishing = true
+	_refresh_skip()
 	# Chain to the next queued VN segment (send-off -> realm-entry), if any; otherwise
 	# hand off to the final destination captured at _ready (the map by default).
 	if not RunManager.pending_vn_queue.is_empty():

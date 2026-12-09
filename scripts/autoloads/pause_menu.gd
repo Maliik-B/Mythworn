@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## Pause menu autoload: ESC to toggle from any gameplay scene.
-## Includes inline settings (volume sliders, fullscreen, screen shake).
+## Includes inline settings (volume sliders, mute, fullscreen, screen shake). M mutes and unmutes
+## all sound from any scene.
 ## Process mode is ALWAYS so it works while the tree is paused.
 
 # Scenes where ESC should NOT open the pause menu
@@ -11,6 +12,9 @@ const EXCLUDED_SCENES: PackedStringArray = [
 	"SplashScene", "splash_scene",
 	"GameOverScene", "game_over_scene",
 ]
+
+## The key that mutes and unmutes all sound, acting on its release. The menus name it beside their toggle.
+const MUTE_KEY := KEY_M
 
 ## Said when Save and Quit's own save fails. The last save on disk still stands.
 const SAVE_FAILED_LINE := "Your run could not be saved. If you quit now, Continue will start from your last save."
@@ -31,6 +35,7 @@ var _settings_container: VBoxContainer
 var _main_buttons_container: VBoxContainer
 var _music_slider: HSlider
 var _sfx_slider: HSlider
+var _mute_check: CheckButton
 var _fullscreen_check: CheckButton
 var _shake_check: CheckButton
 var _showing_settings := false
@@ -45,6 +50,10 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == MUTE_KEY and not event.pressed and not event.echo:
+		ProfileManager.toggle_muted()
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
 		if _showing_confirm:
 			_hide_confirm()
@@ -281,6 +290,11 @@ func _build_ui() -> void:
 	_sfx_slider = _add_slider_row(_settings_container, "SFX Volume", ProfileManager.sfx_volume)
 	_sfx_slider.value_changed.connect(_on_sfx_volume_changed)
 
+	# Mute: all sound at once, the sliders above keeping their values
+	_mute_check = _add_toggle_row(_settings_container, mute_label(), ProfileManager.muted)
+	_mute_check.toggled.connect(_on_mute_toggled)
+	ProfileManager.muted_changed.connect(_on_muted_changed)
+
 	# Fullscreen
 	_fullscreen_check = _add_toggle_row(_settings_container, "Fullscreen", ProfileManager.fullscreen)
 	_fullscreen_check.toggled.connect(_on_fullscreen_toggled)
@@ -293,6 +307,11 @@ func _build_ui() -> void:
 	var settings_back_btn = _create_button("Back", 16, Vector2(160, 44))
 	settings_back_btn.pressed.connect(_hide_settings)
 	_settings_container.add_child(settings_back_btn)
+
+
+## The mute toggle's label in both settings screens, naming its key.
+static func mute_label() -> String:
+	return "Mute All Sound (%s)" % OS.get_keycode_string(MUTE_KEY)
 
 
 # ============================================================
@@ -489,6 +508,7 @@ func _show_settings() -> void:
 	# Refresh the controls to the profile's values, without sending them back as a change
 	_music_slider.set_value_no_signal(ProfileManager.music_volume)
 	_sfx_slider.set_value_no_signal(ProfileManager.sfx_volume)
+	_mute_check.set_pressed_no_signal(ProfileManager.muted)
 	_fullscreen_check.set_pressed_no_signal(ProfileManager.fullscreen)
 	_shake_check.set_pressed_no_signal(ProfileManager.screen_shake)
 
@@ -510,6 +530,15 @@ func _on_music_volume_changed(value: float) -> void:
 
 func _on_sfx_volume_changed(value: float) -> void:
 	ProfileManager.set_sfx_volume(value)
+
+
+func _on_mute_toggled(toggled_on: bool) -> void:
+	ProfileManager.set_muted(toggled_on)
+
+
+## The mute changed (here, on the title's settings screen, or by the key): the toggle shows it at once.
+func _on_muted_changed(is_muted: bool) -> void:
+	_mute_check.set_pressed_no_signal(is_muted)
 
 
 func _on_fullscreen_toggled(toggled_on: bool) -> void:
