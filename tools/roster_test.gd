@@ -90,6 +90,7 @@ func _ready() -> void:
 	_test_profile_intro()
 	_test_tools_keep_off_the_players_files()
 	_test_dev_runs_save_apart()
+	_test_pause_menu_settings()
 	await _test_vn_setting_lines()
 	await _test_entry_trade()
 	_test_boss_reward()
@@ -2294,6 +2295,51 @@ func _test_dev_runs_save_apart() -> void:
 	_check("the suite's own run, headless from a worktree, is on the player's paths under the hold",
 		RunSave.path == RunSave.DEFAULT_PATH and ProfileManager.SAVE_PATH == "user://profile.cfg"
 		and RunSave.runtime_dev_dir() == "")
+
+
+## The pause menu's four settings controls are the game's settings: each handler changes the profile's value
+## (saved, to a file of the test's own here), and the panel opens showing the profile's values.
+func _test_pause_menu_settings() -> void:
+	var old_path := ProfileManager.path
+	var old := [ProfileManager.music_volume, ProfileManager.sfx_volume, ProfileManager.fullscreen,
+		ProfileManager.screen_shake]
+	ProfileManager.path = PROFILE_TEST_PATH
+	PauseMenu._on_music_volume_changed(35.0)
+	PauseMenu._on_sfx_volume_changed(45.0)
+	PauseMenu._on_fullscreen_toggled(not old[2])
+	PauseMenu._on_shake_toggled(not old[3])
+	_check("the pause menu's volume sliders move the profile's music and SFX volumes",
+		ProfileManager.music_volume == 35.0 and ProfileManager.sfx_volume == 45.0)
+	_check("the pause menu's Fullscreen and Screen Shake toggles move the profile's",
+		ProfileManager.fullscreen == (not old[2]) and ProfileManager.screen_shake == (not old[3]))
+	var saved := ConfigFile.new()
+	saved.load(PROFILE_TEST_PATH)
+	_check("a change made in the pause menu is saved in the profile",
+		float(saved.get_value(ProfileManager.SECTION_SETTINGS, "music_volume", -1.0)) == 35.0
+		and bool(saved.get_value(ProfileManager.SECTION_SETTINGS, "screen_shake", old[3])) == (not old[3]))
+
+	ProfileManager.set_music_volume(20.0)
+	ProfileManager.set_sfx_volume(60.0)
+	ProfileManager.set_fullscreen(false)
+	ProfileManager.set_screen_shake(false)
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+	PauseMenu._show_settings()
+	_check("the pause menu's settings panel opens showing the profile's volumes and toggles, Screen Shake included",
+		PauseMenu._music_slider.value == 20.0 and PauseMenu._sfx_slider.value == 60.0
+		and not PauseMenu._fullscreen_check.button_pressed and not PauseMenu._shake_check.button_pressed)
+	_check("opening the settings panel changes and saves nothing",
+		ProfileManager.music_volume == 20.0 and not ProfileManager.screen_shake
+		and not FileAccess.file_exists(PROFILE_TEST_PATH))
+	PauseMenu._showing_settings = false
+	PauseMenu._settings_container.visible = false
+	PauseMenu._main_buttons_container.visible = true
+
+	ProfileManager.set_music_volume(old[0])
+	ProfileManager.set_sfx_volume(old[1])
+	ProfileManager.set_fullscreen(old[2])
+	ProfileManager.set_screen_shake(old[3])
+	ProfileManager.path = old_path
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
 
 
 ## What the player's own run save, its temporary file and profile hold right now: whether each exists and

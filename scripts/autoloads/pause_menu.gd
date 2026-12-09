@@ -271,21 +271,22 @@ func _build_ui() -> void:
 	settings_title.add_theme_color_override("font_color", Color(0.8, 0.75, 0.65))
 	_settings_container.add_child(settings_title)
 
+	# The four controls start from the profile; it may not be read yet at this point, and
+	# _show_settings refreshes them from it each time the panel opens.
 	# Music Volume
-	_music_slider = _add_slider_row(_settings_container, "Music Volume", _get_bus_volume_linear("Music"))
+	_music_slider = _add_slider_row(_settings_container, "Music Volume", ProfileManager.music_volume)
 	_music_slider.value_changed.connect(_on_music_volume_changed)
 
 	# SFX Volume
-	_sfx_slider = _add_slider_row(_settings_container, "SFX Volume", _get_bus_volume_linear("SFX"))
+	_sfx_slider = _add_slider_row(_settings_container, "SFX Volume", ProfileManager.sfx_volume)
 	_sfx_slider.value_changed.connect(_on_sfx_volume_changed)
 
 	# Fullscreen
-	_fullscreen_check = _add_toggle_row(_settings_container, "Fullscreen",
-		DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN)
+	_fullscreen_check = _add_toggle_row(_settings_container, "Fullscreen", ProfileManager.fullscreen)
 	_fullscreen_check.toggled.connect(_on_fullscreen_toggled)
 
 	# Screen Shake
-	_shake_check = _add_toggle_row(_settings_container, "Screen Shake", true)
+	_shake_check = _add_toggle_row(_settings_container, "Screen Shake", ProfileManager.screen_shake)
 	_shake_check.toggled.connect(_on_shake_toggled)
 
 	# Back button to return to main pause buttons
@@ -378,31 +379,6 @@ func _add_toggle_row(parent: VBoxContainer, label_text: String, initial_value: b
 	row.add_child(toggle)
 
 	return toggle
-
-
-# ============================================================
-# Bus volume helpers (same as settings_scene.gd)
-# ============================================================
-
-func _get_bus_volume_linear(bus_name: String) -> float:
-	var bus_idx: int = AudioServer.get_bus_index(bus_name)
-	if bus_idx < 0:
-		return 100.0
-	if AudioServer.is_bus_mute(bus_idx):
-		return 0.0
-	var db_val: float = AudioServer.get_bus_volume_db(bus_idx)
-	return clampf(db_to_linear(db_val) * 100.0, 0.0, 100.0)
-
-
-func _set_bus_volume(bus_name: String, linear_value: float) -> void:
-	var bus_idx: int = AudioServer.get_bus_index(bus_name)
-	if bus_idx < 0:
-		return
-	if linear_value <= 0.0:
-		AudioServer.set_bus_mute(bus_idx, true)
-	else:
-		AudioServer.set_bus_mute(bus_idx, false)
-		AudioServer.set_bus_volume_db(bus_idx, linear_to_db(linear_value / 100.0))
 
 
 # ============================================================
@@ -510,10 +486,11 @@ func _show_settings() -> void:
 	_showing_settings = true
 	_main_buttons_container.visible = false
 	_settings_container.visible = true
-	# Refresh slider/toggle values to current state
-	_music_slider.value = _get_bus_volume_linear("Music")
-	_sfx_slider.value = _get_bus_volume_linear("SFX")
-	_fullscreen_check.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	# Refresh the controls to the profile's values, without sending them back as a change
+	_music_slider.set_value_no_signal(ProfileManager.music_volume)
+	_sfx_slider.set_value_no_signal(ProfileManager.sfx_volume)
+	_fullscreen_check.set_pressed_no_signal(ProfileManager.fullscreen)
+	_shake_check.set_pressed_no_signal(ProfileManager.screen_shake)
 
 
 func _hide_settings() -> void:
@@ -524,26 +501,22 @@ func _hide_settings() -> void:
 
 
 # ============================================================
-# Signal callbacks: settings
+# Signal callbacks: settings, all through ProfileManager (apply live + persist), as the title's settings screen does
 # ============================================================
 
 func _on_music_volume_changed(value: float) -> void:
-	_set_bus_volume("Music", value)
+	ProfileManager.set_music_volume(value)
 
 
 func _on_sfx_volume_changed(value: float) -> void:
-	_set_bus_volume("SFX", value)
+	ProfileManager.set_sfx_volume(value)
 
 
 func _on_fullscreen_toggled(toggled_on: bool) -> void:
 	AudioManager.play_sfx("button_click")
-	if toggled_on:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
-	else:
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	ProfileManager.set_fullscreen(toggled_on)
 
 
 func _on_shake_toggled(toggled_on: bool) -> void:
 	AudioManager.play_sfx("button_click")
-	# Sync with settings scene if it has a global reference
-	print("[PauseMenu] Screen shake: ", "ON" if toggled_on else "OFF")
+	ProfileManager.set_screen_shake(toggled_on)
