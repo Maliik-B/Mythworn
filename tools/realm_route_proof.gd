@@ -1,8 +1,9 @@
 extends Node
 ## Same-seed proof that Camelot's content does not move when the realm code does.
 ## Run: godot --headless --path . res://tools/realm_route_proof.tscn --quit-after 60000 > out.txt
-## Run it on two commits and diff the files, leaving out the SEAT lines, which only a tree with a
-## crossing can print: `diff <(grep -v ^SEAT a.txt) <(grep -v ^SEAT b.txt)`.
+## Run it on two commits and diff the files, leaving out the SEAT lines, which a tree from before
+## the crossing cannot print: give both runs `-- --no-seats`, then `git diff --no-index a.txt b.txt`,
+## which runs the same in PowerShell, cmd and bash.
 ##
 ## For each seed, under each pledge, it builds the map the way map_scene does and walks one route up
 ## it the way map_scene and event_scene resolve nodes, with the same calls in the same order. It
@@ -11,6 +12,8 @@ extends Node
 ## `-- --seeds=N` runs the first N seeds, whose output is a prefix of a longer run's.
 
 const SEEDS := 40
+
+var _seats := true  # false under `-- --no-seats`: the SEAT lines are left out
 
 
 func _ready() -> void:
@@ -21,6 +24,8 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--seeds="):
 			seeds = int(arg.substr(8))
+		elif arg == "--no-seats":
+			_seats = false
 	# The pledges are the two choices the realm-entry scene offers, so the proof walks the
 	# configurations the game applies; neutral is the run's own default.
 	var entry := VNPool.build_camelot_entry()
@@ -54,8 +59,9 @@ func _prove(character: CharacterData, run_seed: int, pledge: Array) -> void:
 			n.quest_payoff_id, n.scripted_event_id, n.x_jitter, n.y_jitter])
 		if n.get("crossing_to") != null and n.get("crossing_to") != &"":
 			seat = id
-			print("SEAT seed %d %s node %d floor %d under %s" % [run_seed, pledge[0], id, n.floor_num,
-				MapNode.NodeType.keys()[n.node_type]])
+			if _seats:
+				print("SEAT seed %d %s node %d floor %d under %s" % [run_seed, pledge[0], id, n.floor_num,
+					MapNode.NodeType.keys()[n.node_type]])
 	for id in map.pledge_changes:
 		print("P %d %s" % [id, map.pledge_changes[id]])
 
@@ -69,7 +75,8 @@ func _prove(character: CharacterData, run_seed: int, pledge: Array) -> void:
 		if node.next_nodes.is_empty():
 			break
 		current = node.next_nodes[(run_seed + node.floor_num) % node.next_nodes.size()]
-	print("SEAT walk seed %d %s stepped on the seat: %s" % [run_seed, pledge[0], walked_seat])
+	if _seats:
+		print("SEAT walk seed %d %s stepped on the seat: %s" % [run_seed, pledge[0], walked_seat])
 	print("R enemy %d event %d map %d loot %d deck %d" % [RngManager.enemy_rng.state,
 		RngManager.event_rng.state, RngManager.map_rng.state, RngManager.loot_rng.state,
 		RngManager.deck_rng.state])
