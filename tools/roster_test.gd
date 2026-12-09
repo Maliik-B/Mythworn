@@ -133,7 +133,7 @@ func _ready() -> void:
 	_test_title_earned_is_worn()
 	await _test_run_save()
 	_test_music()
-	await _test_intent_numbers_live()
+	await _test_combat_notes()
 	_test_scene_scripts_compile()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -5823,8 +5823,8 @@ func _test_r5b_fixes() -> void:
 	var combat_script: GDScript = load("res://scenes/combat/combat_scene.gd")
 	var tip: String = combat_script.added_card_tooltip(unwrite)
 	_check("the Unwrite note names the card and the pile", tip.find("Unwritten") != -1 and tip.find("draw pile") != -1)
-	_check("it says the blank card cannot be played and takes a place in the hand",
-		tip.find("cannot be played") != -1 and tip.find("place in your hand") != -1)
+	_check("it names the card with the right article, and leaves what the card does to the face shown beside the note",
+		tip.find("an Unwritten card") != -1 and tip.find("cannot be played") == -1)
 	_check("a move that adds no card has no such note", combat_script.added_card_tooltip(strike) == "")
 	var added: CardData = combat_script.added_card_of(unwrite)
 	_check("the intent reads the card's name beside the skull", added != null and added.card_name == "Unwritten")
@@ -6045,7 +6045,7 @@ func _old_vocabulary() -> Array:
 			StatusEffects.STUN, StatusEffects.CHILLED, StatusEffects.ENRAGED, StatusEffects.ZEALOTRY]:
 		out.append({"name": status.effect_name, "text": status.description})
 	out.append({"name": "Block",
-		"text": "Absorbs damage before your HP does, and falls away when your next turn begins."})
+		"text": "Absorbs damage before your HP does, and falls away when your next turn begins. Poison goes around it."})
 	return out
 
 
@@ -6219,14 +6219,71 @@ func _glossary_fights() -> Array:
 	return groups
 
 
-## The number on an enemy's intent is what a real hit takes off the player: the live fight, with each
-## modifier the engine knows set up in turn (see _test_intent_numbers).
-func _test_intent_numbers_live() -> void:
-	print("-- The intent's number --")
+## Every element of the combat screen that needs a note carries one, worded from the glossary; an
+## enemy's intent is told in the glossary's sentences from the move's own effects, and its number is
+## what the blow lands for; a hovered hand card shows one box for each term it uses, clear of the
+## enemies at both window sizes; and a note can carry linked boxes, one level deep.
+func _test_combat_notes() -> void:
+	print("-- Combat notes --")
+	_test_note_links()
+
 	var window_before := get_window().size
 	var scene: Control = await _combat_scene_in(Vector2i(1920, 1080), 616161)
-	await _test_intent_numbers(scene, scene.combat_engine.enemies[0])
+	var eng: CombatEngine = scene.combat_engine
+	var foe: EnemyCombatState = eng.enemies[0]
+
+	# Marked elements read the glossary's words.
+	var titles := {}
+	for node in get_tree().get_nodes_in_group(HoverNote.GROUP):
+		if scene.is_ancestor_of(node):
+			titles[String(HoverNote.note_of(node).get("title", ""))] = node
+	var named := true
+	for title in ["Map", "Log", "Draw pile", "Discard pile", "Exhaust pile", "Block", "Energy", "End Turn"]:
+		named = named and titles.has(title)
+	_check("the piles, Block, Energy, End Turn, Map and Log are each marked", named)
+	var energy_note: Dictionary = HoverNote.note_of(scene.energy_label)
+	_check("Energy says what the glossary says, with its aside",
+		energy_note["body"] == Glossary.ENERGY_TEXT and energy_note["aside"] == Glossary.ENERGY_ASIDE)
+	_check("your Block is the glossary's Block",
+		HoverNote.note_of(scene.block_label)["body"] == Glossary.BLOCK_TEXT)
+	var enemy_block: Label = scene.enemy_nodes[foe].get_child(0).get_node("HPBarContainer/Block")
+	_check("an enemy's Block says its own words",
+		HoverNote.note_of(enemy_block)["body"] == Glossary.ENEMY_BLOCK_TEXT)
+	var pile_ok := true
+	for pair in [[scene.draw_label, &"draw_pile"], [scene.discard_label, &"discard_pile"],
+			[scene.exhaust_label, &"exhaust_pile"], [scene.end_turn_btn, &"end_turn"]]:
+		var shown: Dictionary = HoverNote.note_of(pair[0])
+		pile_ok = pile_ok and shown["title"] == Glossary.SCREEN[pair[1]]["title"] \
+			and shown["body"] == Glossary.SCREEN[pair[1]]["body"] \
+			and not pair[0].get_meta("note_pins", false)
+	_check("each pile and End Turn read the glossary's words, and none pins, so a click still presses it", pile_ok)
+	var spine: Dictionary = HoverNote.note_of(scene._passion_gauge)
+	_check("the Passion spine names the tier you stand in, with Passion's box beside it",
+		spine["title"] == "Steady" and spine["body"] == Glossary.tier(PassionState.Tier.STEADY)["text"]
+		and HoverNote.linked_terms(spine)[0]["name"] == "Passion")
+	RunManager.passion.current_value = 55
+	_check("and the Blazing tier when you are at +55, with its live thresholds",
+		HoverNote.note_of(scene._passion_gauge)["title"] == "Blazing"
+		and HoverNote.note_of(scene._passion_gauge)["body"].begins_with("Passion at +50 or more. Water cards deal 25% more damage"))
+	RunManager.passion.current_value = 0
+	_check("the Passion readout takes the mouse, so its overview and page can open, and has no engine tooltip",
+		scene.passion_label.mouse_filter == Control.MOUSE_FILTER_STOP and scene.passion_label.tooltip_text == "")
+	var lbl: Label = scene.enemy_nodes[foe].get_child(0).get_node("IntentRow/Intent")
+	_check("the intent labels ignore the mouse again, and carry no engine tooltip",
+		lbl.mouse_filter == Control.MOUSE_FILTER_IGNORE and lbl.tooltip_text == "")
+
+	_test_intent_sentences(scene, foe)
+	await _test_intent_numbers(scene, foe)
+	_test_card_terms(scene)
+	await _test_hand_and_inspect(scene)
 	scene.queue_free()
+	await get_tree().process_frame
+
+	# The same at the smaller window: a 1280 by 720 view of the same 1920 by 1080 canvas.
+	var small: Control = await _combat_scene_in(Vector2i(1280, 720), 616162)
+	_check("a 1280 by 720 window draws the same canvas", small.get_viewport().get_visible_rect().size == Vector2(1920, 1080))
+	await _test_hand_and_inspect(small)
+	small.queue_free()
 	await get_tree().process_frame
 	get_window().size = window_before
 
@@ -6247,8 +6304,191 @@ func _combat_scene_in(size: Vector2i, seed_value: int) -> Control:
 	return scene
 
 
+## A note's linked boxes: its own list and the terms its body names (whole words, any case), each
+## once, never the note's own title, and each box one level only.
+func _test_note_links() -> void:
+	var host := Control.new()
+	host.size = Vector2(1920, 1080)
+	add_child(host)
+	var note := HoverNote.new()
+	host.add_child(note)
+	var target := Control.new()
+	target.position = Vector2(700, 600)
+	target.size = Vector2(100, 40)
+	host.add_child(target)
+	HoverNote.mark(target, "Gore", "Gives you 3 Poison. It ignores your block and the energy you hold. Poison again.",
+		"Attack", "", false, false, [Glossary.pierce()], true)
+	note._show_for(target)
+	var names: PackedStringArray = note.linked_titles()
+	_check("a note links its own terms first, then each one its body names, once each, in any case",
+		Array(names) == ["Pierce", "Poison", "Block", "Energy"])
+	_check("each linked box is a box of its own and opens no box of its own, so there are five in all",
+		note.all_boxes().size() == 5)
+	HoverNote.mark(target, "Block", "Absorbs damage. Poison goes around the block.", "", "", false, false, [], true)
+	note._show_for(target)
+	_check("a note never links its own title", Array(note.linked_titles()) == ["Poison"])
+	HoverNote.mark(target, "Plain", "Gives you 3 Poison.")
+	note._show_for(target)
+	_check("a note not marked to link its body links nothing", note.linked_titles().is_empty())
+	HoverNote.mark_live(target, func() -> Dictionary: return {})
+	_check("a live mark with no note now is not a source", note._source_at(Vector2(720, 610)) == null)
+	HoverNote.mark_live(target, func() -> Dictionary: return {"title": "Live", "body": "Now."})
+	_check("a live mark with a note is found, and its words are made as it is hovered",
+		note._source_at(Vector2(720, 610)) == target and HoverNote.note_of(target)["title"] == "Live")
+
+	# The delay: nothing at first, the note after SHOW_DELAY_SEC, the next at once while one is up,
+	# and the delay again once the linger has ended.
+	note.dismiss()
+	var other := Control.new()
+	other.position = Vector2(900, 600)
+	other.size = Vector2(100, 40)
+	host.add_child(other)
+	HoverNote.mark(other, "Other", "Another.")
+	var d := int(HoverNote.SHOW_DELAY_SEC * 1000.0)
+	note.tick(target, 10000)
+	note.tick(target, 10000 + d - 50)
+	_check("nothing shows before the pointer has rested for the delay", note.shown_title() == "")
+	note.tick(target, 10000 + d)
+	_check("the note shows once it has", note.shown_title() == "Live")
+	note.tick(other, 10000 + d + 10)
+	_check("moving straight to another marked control shows its note at once", note.shown_title() == "Other")
+	note.tick(null, 11000)
+	note.tick(null, 11000 + int(HoverNote.LINGER_SEC * 1000.0) - 10)
+	note.tick(target, 11000 + int(HoverNote.LINGER_SEC * 1000.0) - 5)
+	_check("the note is still up (lingering) and the next shows at once", note.shown_title() == "Live")
+	note.tick(null, 20000)
+	note.tick(null, 20000 + int(HoverNote.LINGER_SEC * 1000.0))
+	_check("the linger ends the note", note.shown_title() == "")
+	note.tick(target, 30000)
+	note.tick(target, 30000 + d - 1)
+	_check("and the delay is back after it", note.shown_title() == "")
+	note.tick(target, 30000 + d)
+	_check("and it shows when it has passed", note.shown_title() == "Live")
+	note.dismiss()
+	note.tick(target, 40000)
+	note.tick(other, 40000 + d - 100)
+	note.tick(other, 40000 + d + 100)
+	_check("a pointer that moves to another control starts the wait again", note.shown_title() == "")
+	note.tick(other, 40000 + d - 100 + d)
+	_check("and the note comes when that wait is done", note.shown_title() == "Other")
+
+	# A linked entry can be a card: its face, drawn small, beside the note, with nothing linked from it.
+	var unwritten := CardPool.get_curse_card(&"clinging_grief")
+	HoverNote.mark(target, "Unwrite", "Shuffles a card.", "Debuff", "", false, false, [unwritten], false)
+	note.dismiss()
+	note._show_for(target)
+	var face_box: Control = note.linked_boxes()[0] if not note.linked_boxes().is_empty() else null
+	_check("a linked card is drawn as a card face of its own, one level only",
+		face_box != null and face_box.get_meta("title", "") == unwritten.card_name and face_box.get_child(0) is PanelContainer
+		and note.all_boxes().size() == 2)
+	host.free()
+
+
+## An intent's note, for each kind of move, in the glossary's sentences with the live numbers.
+func _test_intent_sentences(scene: Control, foe: EnemyCombatState) -> void:
+	var eng: CombatEngine = scene.combat_engine
+	var hit := func(effect: DamageEffect) -> int: return eng.intent_hit_on_player(effect, foe.stats)
+	var body_of := func(move: EnemyMove) -> Dictionary: return Glossary.intent_note(move, foe.stats, hit)
+	var attack := _enemy_move("Cut", EnemyMove.IntentType.ATTACK, [EnemyPool._dmg(6)])
+	var note: Dictionary = body_of.call(attack)
+	_check("an attack reads 'Deals 6 damage to you.', is an Attack, and needs no bracket line",
+		note["title"] == "Cut" and note["kind"] == "Attack" and note["body"] == "Deals 6 damage to you." and note["aside"] == "")
+	note = body_of.call(_enemy_move("Flurry", EnemyMove.IntentType.ATTACK, [EnemyPool._dmg_x(4, 3)]))
+	_check("a multi-hit says each hit, the count and the total", note["body"] == "Deals 4 damage 3 times to you, 12 in all.")
+	note = body_of.call(_enemy_move("Thrust", EnemyMove.IntentType.ATTACK, [EnemyPool._dmg_pierce(6, 2)]))
+	_check("a one-hit blow that pierces says how much of it ignores your Block, and links Pierce",
+		note["body"] == "Deals 6 damage to you. 2 of it ignores your Block." and note["linked"][0]["name"] == "Pierce")
+	var pierce_many := EnemyPool._dmg_pierce(4, 1)
+	pierce_many.hits = 2
+	_check("several hits that pierce keep 'of each hit'",
+		body_of.call(_enemy_move("Skewer", EnemyMove.IntentType.ATTACK, [pierce_many]))["body"]
+		== "Deals 4 damage 2 times to you, 8 in all. 1 of each hit ignores your Block.")
+	var poison := _status_effect(StatusEffects.POISON, 3, false)
+	note = body_of.call(_enemy_move("Venom", EnemyMove.IntentType.DEBUFF, [poison]))
+	_check("a debuff says how much it gives you, and is a Debuff",
+		note["body"] == "Gives you 3 Poison." and note["kind"] == "Debuff")
+	note = body_of.call(_enemy_move("Rouse", EnemyMove.IntentType.BUFF, [_status_effect(StatusEffects.STRENGTH, 2, true)]))
+	_check("a buff says what it gains, and is a Buff", note["body"] == "Gains 2 Strength." and note["kind"] == "Buff")
+	var heal := HealEffect.new()
+	heal.value = 8
+	heal.apply_to_source = true
+	note = body_of.call(_enemy_move("Mend", EnemyMove.IntentType.BUFF, [heal]))
+	_check("a heal says how much, and is a Heal", note["body"] == "Heals 8 HP." and note["kind"] == "Heal")
+	var pull := PassionEffect.new()
+	pull.value = -4
+	note = body_of.call(_enemy_move("Whisper", EnemyMove.IntentType.DEBUFF, [pull]))
+	_check("a Passion pull says by how much, and is Passion",
+		note["body"] == "Pulls your Passion down by 4." and note["kind"] == "Passion")
+	pull.value = 4
+	_check("a Passion push says up", body_of.call(_enemy_move("Stoke", EnemyMove.IntentType.DEBUFF, [pull]))["body"] == "Pushes your Passion up by 4.")
+	note = body_of.call(_enemy_move("Sermon", EnemyMove.IntentType.DEBUFF, [PassionCenterEffect.new()]))
+	_check("a pull to the center says so", note["body"] == "Pulls your Passion toward the center.")
+	var guard := BlockEffect.new()
+	guard.value = 7
+	note = body_of.call(_enemy_move("Brace", EnemyMove.IntentType.DEFEND, [guard]))
+	_check("a defend says the Block it gains, and is a Defend", note["body"] == "Gains 7 Block." and note["kind"] == "Defend")
+	_check("a move with a Block and a status names both, in the move's order",
+		body_of.call(_enemy_move("Guard Up", EnemyMove.IntentType.DEFEND, [guard, _status_effect(StatusEffects.STRENGTH, 1, true)]))["body"]
+		== "Gains 7 Block.\nGains 1 Strength.")
+	var cost := EnemyPool._self_dmg(5)
+	note = body_of.call(_enemy_move("Breaking Blow", EnemyMove.IntentType.ATTACK, [EnemyPool._dmg(12), cost]))
+	_check("a blow that costs its user says so, in the words the tooltip had",
+		note["body"] == "Deals 12 damage to you.\n%s Costs him 5 HP, flat. The blow breaks the body that throws it." % Glossary.SELF_COST_GLYPH)
+	var unwrite: EnemyMove = null
+	for move in EnemyPool.realm_shade().moves:
+		if move.move_name == "Unwrite":
+			unwrite = move
+	note = body_of.call(unwrite)
+	_check("a move that adds a card says which card and which pile", note["body"].find("Unwritten") != -1 and note["body"].find("draw pile") != -1)
+	var live: EnemyMove = _enemy_move("Cut", EnemyMove.IntentType.ATTACK, [EnemyPool._dmg(6)])
+	foe.current_intent = live
+	var made: Dictionary = scene._intent_note(foe)
+	_check("the scene's intent note is the glossary's, asked as it is hovered, and links the words in it",
+		made["body"] == "Deals 6 damage to you." and made["link_body"] == true)
+	eng.apply_status_effect(eng.player_stats, StatusEffects.VULNERABLE, 1)
+	note = body_of.call(live)
+	_check("a bracket shows when what lands differs from the move, and its words come with it",
+		note["body"] == "Deals 9 damage to you." and note["aside"] == Glossary.BRACKET_INTENT_TEXT)
+	eng.player_stats.remove_status(StatusEffects.VULNERABLE)
+	var shown_pair := HoverNote.linked_terms({"title": "Venom", "body": "Gives you 3 Poison. 2 of each hit ignores your Block.",
+		"linked": [Glossary.pierce()], "link_body": true})
+	var shown_names: Array = []
+	for term in shown_pair:
+		shown_names.append(term["name"])
+	_check("a debuff intent shows the status's own box beside it, and Block's, and Pierce's",
+		shown_names == ["Pierce", "Poison", "Block"])
+	var rally := _status_effect(StatusEffects.STRENGTH, 1, true)
+	rally.apply_to_allies = true
+	_check("a status every enemy gets says so, and is a Buff",
+		Glossary.intent_sentence(rally, foe.stats, hit) == "Every enemy gains 1 Strength."
+		and body_of.call(_enemy_move("Rally", EnemyMove.IntentType.BUFF, [rally]))["kind"] == "Buff")
+	# A Block named from an enemy's note is the enemy's, never yours.
+	var gain := BlockEffect.new()
+	gain.value = 7
+	var gains: Dictionary = body_of.call(_enemy_move("Brace", EnemyMove.IntentType.DEFEND, [gain]))
+	var blocks: Array = HoverNote.linked_terms(gains.merged({"link_body": true}))
+	_check("an enemy's 'Gains 7 Block.' links the enemy's Block line, not yours",
+		blocks.size() == 1 and blocks[0]["text"] == Glossary.ENEMY_BLOCK_TEXT)
+	var yours: Dictionary = body_of.call(_enemy_move("Thrust", EnemyMove.IntentType.ATTACK, [EnemyPool._dmg_pierce(6, 2)]))
+	_check("a blow that ignores your Block links yours",
+		HoverNote.linked_terms(yours.merged({"link_body": true})).any(
+			func(e) -> bool: return e is Dictionary and e["name"] == "Block" and e["text"] == Glossary.BLOCK_TEXT))
+	var shade_note: Dictionary = body_of.call(unwrite)
+	var shade_linked: Array = HoverNote.linked_terms(shade_note.merged({"link_body": true}))
+	_check("a move that adds a card links that card, drawn as a card, and no more than that",
+		shade_linked.size() == 1 and shade_linked[0] is CardData and shade_linked[0].card_name == "Unwritten")
+
+
 func _enemy_move(move_name: String, intent: EnemyMove.IntentType, effects: Array) -> EnemyMove:
 	return EnemyPool._move(move_name, intent, effects, 1.0)
+
+
+func _status_effect(status: StatusEffectData, stacks: int, on_self: bool) -> StatusApplyEffect:
+	var e := StatusApplyEffect.new()
+	e.status_effect = status
+	e.value = stacks
+	e.apply_to_source = on_self
+	return e
 
 
 ## The number on an intent is what a real hit takes off the player, with Block at 0, for each of
@@ -6316,6 +6556,169 @@ func _test_intent_numbers(scene: Control, foe: EnemyCombatState) -> void:
 	player.statuses.clear()
 	eng._scabbard_guard = 0
 	await get_tree().process_frame
+
+
+## The terms a card uses, read from its effects and flags.
+func _test_card_terms(scene: Control) -> void:
+	var player: CombatantStats = scene.combat_engine.player_stats
+	var plain := _neutral_attack("Plain", 1, 6)
+	_check("a plain attack with no school uses no term and gives no card",
+		Glossary.card_terms(plain, player).is_empty() and Glossary.card_links(plain).is_empty())
+	var trick := _neutral_attack("Trickster", 1, 6)
+	trick.trick = true
+	trick.exhaust = true
+	trick.effects.append(_status_effect(StatusEffects.WEAK, 2, false))
+	var names := _term_names(Glossary.card_terms(trick, player))
+	_check("a Trick that exhausts and applies Weak lists Trick, Exhaust, Weak in that order", names == ["Trick", "Exhaust", "Weak"])
+	var every := _neutral_attack("Everything", 1, 6)
+	var block := BlockEffect.new()
+	block.value = 4
+	var energy := EnergyEffect.new()
+	energy.value = 1
+	var passion := PassionEffect.new()
+	passion.value = 3
+	var pierce := EnemyPool._dmg_pierce(5, 2)
+	every.effects.append_array([block, energy, passion, pierce])
+	every.personality = CardData.PersonalityType.PRIMARY
+	every.card_type = CardData.CardType.POWER
+	player.apply_status(StatusEffects.STRENGTH, 2)
+	var all_names := _term_names(Glossary.card_terms(every, player))
+	player.statuses.clear()
+	_check("Block, Energy, Passion and Pierce read from the effects, then Power, then the bracket, then the school coin",
+		all_names == ["Block", "Energy", "Passion", "Pierce", "Power", "The number in brackets", "Water"])
+	_check("with nothing changing its number a card shows no bracket term",
+		not ("The number in brackets" in _term_names(Glossary.card_terms(every, player))))
+	var words_only := _neutral_attack("Words", 1, 6)
+	words_only.description = "Gain 5 block. Gain 1 energy."
+	var ignores := EnemyPool._dmg_pierce(4, 2)
+	words_only.effects.assign([ignores])
+	_check("the terms are read from the effects, never the text: 'Ignores 2 block' is Pierce and not Block",
+		_term_names(Glossary.card_terms(words_only, player)) == ["Pierce"])
+	RunManager.passion.current_value = 55  # a pole card at its pole is Resonant, its words open with the zone
+	var coin: Dictionary = Glossary.card_terms(every, player).back()
+	_check("the school box is titled with the pole and carries the coin's words without the pole's name, read through the one function",
+		coin["name"] == "Water" and coin["text"] == CardSigil.words(every, false)
+		and CardSigil.words(every).begins_with("Water. ") and not coin["text"].begins_with("Water"))
+	RunManager.passion.current_value = 0
+	var flat: Dictionary = Glossary.card_terms(every, player).back()
+	var neutral_school := _neutral_attack("Neutral School", 1, 6)
+	neutral_school.school = CardData.PersonalityType.PRIMARY
+	var neutral_coin: Dictionary = Glossary.card_terms(neutral_school, player).back()
+	_check("the school box never repeats its title: in the flat and the neutral zones too",
+		flat["text"] == "Commit to its Passion pole for +25% damage."
+		and neutral_coin["text"] == "A neutral card, so no zone bonus or penalty."
+		and CardSigil.words(every).begins_with("Water card. Commit"))
+	_check("Passion and the number in brackets carry their chosen words, and the delay is half a second",
+		Glossary.passion()["text"] == "Passion is a measure of what side of your personality is dominant at that moment in time. The further you lean, the harder that pole's cards hit and the softer the other's. It also affects event options and endings."
+		and Glossary.BRACKET_CARD_TEXT == "A number in brackets is the card's number after every bonus and penalty now in play. The plain number is the card's own."
+		and HoverNote.SHOW_DELAY_SEC == 0.5)
+	# The map's deck viewer keeps the list it always showed: a Trick, Exhaust and the statuses, not the new terms.
+	var deck_card := trick.duplicate_card()
+	deck_card.effects.append(block)
+	deck_card.effects.append(passion)
+	var deck_side := CardInspect.notes(deck_card)
+	var deck_texts: Array = []
+	for child in deck_side.get_child(0).get_children():
+		if child is Label:
+			deck_texts.append(child.text)
+	var deck_names: Array = []
+	var deck_words: Array = []
+	for i in range(1, deck_texts.size() - 1, 2):
+		deck_names.append(deck_texts[i])
+		deck_words.append(deck_texts[i + 1])
+	var old_names: Array = []
+	var old_words: Array = []
+	for entry in Glossary.for_card(deck_card):
+		old_names.append(entry["name"])
+		old_words.append(entry["text"])
+	_check("the map's deck viewer lists a card's Trick, Exhaust and statuses and nothing the card's Block and Passion would add",
+		old_names == ["Trick", "Exhaust", "Weak"] and deck_names == old_names and deck_words == old_words)
+	deck_side.free()
+	var fire := CardPool.build_card(&"inner_fire")
+	var given := Glossary.card_links(fire)
+	_check("a card that adds a card links the card it adds, read from the effect: Inner Fire gives an Inner Fire",
+		given.size() == 1 and given[0].card_name == "Inner Fire")
+
+
+func _term_names(entries: Array) -> Array:
+	var out: Array = []
+	for entry in entries:
+		out.append(entry["name"])
+	return out
+
+
+## A hovered hand card carries no note. The right-click view holds each term of the card in a box of
+## its own, and each card it gives as a face, inside the screen, apart from one another and from the
+## card and its notes, for the cards with the most terms and for Inner Fire.
+func _test_hand_and_inspect(scene: Control) -> void:
+	var eng: CombatEngine = scene.combat_engine
+	var cards: Array = _glossary_cards()
+	cards.sort_custom(func(a, b) -> bool:
+		return Glossary.card_terms(a, eng.player_stats).size() > Glossary.card_terms(b, eng.player_stats).size())
+	var picks: Array = cards.slice(0, 6)
+	picks.append(CardPool.build_card(&"inner_fire"))
+	eng.piles.hand.clear()
+	for card in picks.slice(0, 4):
+		eng.piles.hand.append(card.duplicate_card())
+	scene._refresh_ui()
+	for i in 3:
+		await get_tree().process_frame
+	var unmarked := true
+	for card in eng.piles.hand:
+		unmarked = unmarked and not scene.card_nodes[card].is_in_group(HoverNote.GROUP)
+	_check("a hovered hand card carries no note, so nothing comes up over the hand", unmarked)
+
+	var screen := Rect2(Vector2.ZERO, scene.get_viewport().get_visible_rect().size)
+	var worst := ""
+	var fire_faces := 0
+	for card in picks:
+		var face := CardFace.build(card, eng.player_stats, CardSigil.build(card))
+		var overlay: Control = CardInspect.build(card, face, func() -> void: pass, eng.player_stats)
+		scene.add_child(overlay)
+		for i in 4:
+			await get_tree().process_frame
+		var area: Control = overlay.find_child("InspectTerms", true, false)
+		var expected := Glossary.card_terms(card, eng.player_stats).size() + Glossary.card_links(card).size()
+		if area == null or area.get_child_count() != expected:
+			worst = "%s: the view holds %d boxes, the glossary has %d" % [card.card_name,
+				area.get_child_count() if area != null else 0, expected]
+			overlay.queue_free()
+			continue
+		var group: Control = overlay.get_child(1)
+		var fixed: Array[Rect2] = [group.get_child(0).get_global_rect()]
+		var rarity: Control = overlay.find_child("Rarity", true, false)
+		if rarity == null or rarity.get_global_rect().end.y > face.global_position.y + 1.0:
+			worst = "%s: the rarity is not above the card" % card.card_name
+		var flavor: Control = overlay.find_child("Flavor", true, false)
+		if (flavor != null) != (card.flavor_text != ""):
+			worst = "%s: the flavor line is %s" % [card.card_name, "missing" if flavor == null else "there with no flavor"]
+		elif flavor != null and (flavor.get_global_rect().position.y < face.global_position.y + CardFace.SIZE.y * CardInspect.SCALE - 1.0
+				or not screen.encloses(flavor.get_global_rect())):
+			worst = "%s: the flavor line is not under the card, on the screen" % card.card_name
+		var rects: Array[Rect2] = []
+		for box in area.get_children():
+			rects.append(box.get_global_rect())
+		for i in rects.size():
+			if not screen.encloses(rects[i]):
+				worst = "%s: a box leaves the screen %s" % [card.card_name, rects[i]]
+			for other in fixed:
+				if rects[i].intersects(other):
+					worst = "%s: a box covers the card or its notes %s" % [card.card_name, rects[i]]
+			for j in range(i + 1, rects.size()):
+				if rects[i].intersects(rects[j]):
+					worst = "%s: boxes overlap %s %s" % [card.card_name, rects[i], rects[j]]
+		if card.card_name == "Inner Fire":
+			for box in area.get_children():
+				if box.get_meta("title", "") == "Inner Fire" and box.get_child(0) is PanelContainer:
+					fire_faces += 1
+		overlay.queue_free()
+		await get_tree().process_frame
+	if worst != "":
+		print("    ", worst)
+	_check("the right-click view of the %d cards with the most terms, and of Inner Fire, has the rarity above the card, its flavor under it, and every term in a box on the screen, apart and clear of the card" % picks.size(),
+		worst == "")
+	_check("Inner Fire's right-click view holds the face of the card it adds, once, and that face carries no links of its own",
+		fire_faces == 1)
 
 
 ## Caedmon's phase change is restaged, and the fight is held for it (decided 10 Nov): from

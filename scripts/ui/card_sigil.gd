@@ -49,6 +49,27 @@ static func glyph(pers: CardData.PersonalityType) -> String:
 	return ""
 
 
+## What the coin says of `card` at the Passion zone the keeper is in now: Resonant or Dissonant with
+## the damage it adds or takes, or, in the flat zone, that a neutral card rides no zone and a pole
+## card needs its pole. The coin's tooltip and the right-click view's school box both read this; the
+## box has the pole's name for its title, so it asks for the words without it (`with_pole` false).
+static func words(card: CardData, with_pole := true) -> String:
+	var pole_name := label(card.symbol_pole())
+	var rides_zone := card.personality == CardData.PersonalityType.PRIMARY \
+		or card.personality == CardData.PersonalityType.SECONDARY
+	var zm := CombatEngine.zone_multiplier(card.personality) if rides_zone else 1.0
+	if zm > 1.0:
+		return ("%s. " % pole_name if with_pole else "") \
+			+ "Resonant: +%d%% damage at your current Passion." % roundi((zm - 1.0) * 100.0)
+	if zm < 1.0:
+		return ("%s. " % pole_name if with_pole else "") \
+			+ "Dissonant: -%d%% damage at your current Passion." % roundi((1.0 - zm) * 100.0)
+	if card.personality == CardData.PersonalityType.NEUTRAL:
+		return ("%s-aligned: a neutral card" % pole_name if with_pole else "A neutral card") \
+			+ ", so no zone bonus or penalty."
+	return ("%s card. Commit" % pole_name if with_pole else "Commit") + " to its Passion pole for +25% damage."
+
+
 ## The coin for `card`, or null for a school-less card.
 static func build(card: CardData) -> Control:
 	var pole := card.symbol_pole()
@@ -56,7 +77,6 @@ static func build(card: CardData) -> Control:
 	if mark == "":
 		return null
 	var col := colour(pole)
-	var pole_name := label(pole)
 	# Only a true pole card rides the zone; a neutral-schooled card just wears a flat symbol.
 	var rides_zone := card.personality == CardData.PersonalityType.PRIMARY \
 		or card.personality == CardData.PersonalityType.SECONDARY
@@ -77,8 +97,6 @@ static func build(card: CardData) -> Control:
 		if not StageSkin.is_page():
 			lbl.add_theme_constant_override("outline_size", 5)
 			lbl.add_theme_color_override("font_outline_color", Color(col.r, col.g, col.b, 0.85))
-		lbl.tooltip_text = "%s. Resonant: +%d%% damage at your current Passion." \
-			% [pole_name, roundi((zm - 1.0) * 100.0)]
 		var pulse := lbl.create_tween().set_loops()
 		pulse.tween_property(lbl, "modulate", Color(1.18, 1.18, 1.18, 1.0), 0.65) \
 			.set_trans(Tween.TRANS_SINE)
@@ -89,18 +107,13 @@ static func build(card: CardData) -> Control:
 		lbl.add_theme_font_size_override("font_size", 22)
 		lbl.add_theme_color_override("font_color", col.lerp(Color(0.45, 0.45, 0.45), 0.6))
 		lbl.modulate.a = 0.55
-		lbl.tooltip_text = "%s. Dissonant: -%d%% damage at your current Passion." \
-			% [pole_name, roundi((1.0 - zm) * 100.0)]
 	else:
 		# Flat: the identity colour, muted. A NEUTRAL card wearing a school symbol (never rides
 		# the zone) OR an uncommitted pole card at Steady. Tooltip tells them apart.
 		lbl.add_theme_font_size_override("font_size", 22)
 		lbl.add_theme_color_override("font_color", col)
 		lbl.modulate.a = 0.8
-		if card.personality == CardData.PersonalityType.NEUTRAL:
-			lbl.tooltip_text = "%s-aligned: a neutral card, so no zone bonus or penalty." % pole_name
-		else:
-			lbl.tooltip_text = "%s card. Commit to its Passion pole for +25%% damage." % pole_name
+	lbl.tooltip_text = words(card)
 
 	# Both shapes below hold the glyph as a full-rect label in the 42x42 coin place, and set it by
 	# what it inks (the swords sat 2 px high and the ripples 3 px low): NodeFace measures the glyph

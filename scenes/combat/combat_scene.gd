@@ -640,6 +640,7 @@ void fragment() {
 
 	_passion_gauge = PassionGauge.new()
 	add_child(_passion_gauge)
+	HoverNote.mark_live(_passion_gauge, _spine_note)
 
 	# What a status or a power does: one panel, on hover, pinned by a click. Nothing over the fight
 	# (the enlarged card, the map peek, a pack item's menu) or a drag in hand shows it.
@@ -661,7 +662,7 @@ func _build_top_bar() -> HBoxContainer:
 	# the far left (map-in-the-corner), set apart from the pile counts on the right.
 	var map_btn = _make_pile_button(StageSkin.c("pile_map"))
 	map_btn.text = "Map ▸"
-	map_btn.tooltip_text = "Peek the map: your route so far and what lies ahead"
+	_mark_screen(map_btn, &"map")
 	map_btn.pressed.connect(_on_view_map)
 	bar.add_child(map_btn)
 
@@ -671,6 +672,7 @@ func _build_top_bar() -> HBoxContainer:
 
 	draw_label = _make_pile_button(StageSkin.c("pile_draw"))
 	draw_label.pressed.connect(_on_pile_clicked.bind("draw"))
+	_mark_screen(draw_label, &"draw_pile")
 	bar.add_child(draw_label)
 
 	var spacer = Control.new()
@@ -691,6 +693,7 @@ func _build_top_bar() -> HBoxContainer:
 
 	exhaust_label = _make_pile_button(StageSkin.c("pile_exhaust"))
 	exhaust_label.pressed.connect(_on_pile_clicked.bind("exhaust"))
+	_mark_screen(exhaust_label, &"exhaust_pile")
 	bar.add_child(exhaust_label)
 
 	var spacer2 = Control.new()
@@ -699,6 +702,7 @@ func _build_top_bar() -> HBoxContainer:
 
 	discard_label = _make_pile_button(StageSkin.c("pile_discard"))
 	discard_label.pressed.connect(_on_pile_clicked.bind("discard"))
+	_mark_screen(discard_label, &"discard_pile")
 	bar.add_child(discard_label)
 
 	var spacer3 = Control.new()
@@ -707,7 +711,7 @@ func _build_top_bar() -> HBoxContainer:
 
 	var log_btn = _make_pile_button(StageSkin.c("pile_exhaust"))
 	log_btn.text = "Log"
-	log_btn.tooltip_text = "What has happened this fight"
+	_mark_screen(log_btn, &"log")
 	log_btn.pressed.connect(func(): log_text.visible = not log_text.visible)
 	bar.add_child(log_btn)
 
@@ -773,12 +777,17 @@ func _build_player_bar() -> PanelContainer:
 	bar.add_child(hp_label)
 
 	block_label = _make_stat_label(StageSkin.c("stat_block"))
+	_mark_screen(block_label, &"block")
 	bar.add_child(block_label)
 
 	energy_label = _make_stat_label(StageSkin.c("stat_energy"))
+	_mark_screen(energy_label, &"energy")
 	bar.add_child(energy_label)
 
 	passion_label = _make_stat_label(StageSkin.c("stat_passion"))
+	# A Label ignores the mouse until told otherwise, which kept the overview and the page below from
+	# ever opening.
+	passion_label.mouse_filter = Control.MOUSE_FILTER_STOP
 	passion_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	passion_label.mouse_entered.connect(_show_passion_infographic)
 	passion_label.mouse_exited.connect(_hide_passion_infographic)
@@ -867,6 +876,38 @@ func _hide_passion_infographic() -> void:
 		_passion_popup = null
 
 
+## Marks `control` with the glossary's note for a screen element (see Glossary.screen_note).
+func _mark_screen(control: Control, id: StringName) -> void:
+	var note := Glossary.screen_note(id)
+	HoverNote.mark(control, note["title"], note["body"], "", note.get("aside", ""), false, false, [], true)
+
+
+## An enemy's intent as a note, made as it is hovered so its numbers are what the blow lands for now.
+func _intent_note(enemy: EnemyCombatState) -> Dictionary:
+	if combat_engine == null or enemy.current_intent == null or enemy.stats.is_dead():
+		return {}
+	var note := Glossary.intent_note(enemy.current_intent, enemy.stats,
+		func(effect: DamageEffect) -> int: return combat_engine.intent_hit_on_player(effect, enemy.stats))
+	note["link_body"] = true
+	return note
+
+
+## End Turn's note; none once the button has become Continue.
+func _end_turn_note() -> Dictionary:
+	if end_turn_btn.text != "End Turn":
+		return {}
+	return Glossary.screen_note(&"end_turn")
+
+
+## The Passion spine's note: the tier you stand in, to the right of the name written at its edge.
+func _spine_note() -> Dictionary:
+	if RunManager.passion == null:
+		return {}
+	var note := Glossary.tier_note(RunManager.get_passion_tier())
+	note["right"] = 270.0
+	return note
+
+
 ## Map peek: opens the shared read-only route overlay over combat (reused from
 ## rest/shop/event). Dismiss the transient passion popup + status pin first so they
 ## don't linger under it, and raise it above combat's z-indexed FX so it reads clean.
@@ -905,6 +946,7 @@ func _build_bottom_area() -> HBoxContainer:
 	_style_end_button(end_turn_btn)
 
 	end_turn_btn.pressed.connect(_on_end_turn_pressed)
+	HoverNote.mark_live(end_turn_btn, _end_turn_note)
 	bottom.add_child(end_turn_btn)
 
 	return bottom
@@ -1320,7 +1362,7 @@ func _open_inspect(card: CardData) -> void:
 	_close_inspect()
 	var source: CombatantStats = combat_engine.player_stats if combat_engine else null
 	var face := CardFace.build(card, source, CardSigil.build(card))
-	_inspect = CardInspect.build(card, face, _close_inspect)
+	_inspect = CardInspect.build(card, face, _close_inspect, source)
 	add_child(_inspect)
 
 
@@ -1753,6 +1795,7 @@ func _create_enemy_panel(enemy: EnemyCombatState) -> PanelContainer:
 	block_lbl.offset_left = -112.0
 	block_lbl.offset_right = -8.0
 	hp_bar_container.add_child(block_lbl)
+	_mark_screen(block_lbl, &"enemy_block")
 	vbox.add_child(hp_bar_container)
 
 	# The intent, one line: the move's name in ink, then the threat in its category's colour, so the
@@ -1762,6 +1805,7 @@ func _create_enemy_panel(enemy: EnemyCombatState) -> PanelContainer:
 	intent_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	intent_row.add_theme_constant_override("separation", 10)
 	vbox.add_child(intent_row)
+	HoverNote.mark_live(intent_row, func() -> Dictionary: return _intent_note(enemy), false, true)
 
 	var intent_name_lbl = Label.new()
 	intent_name_lbl.name = "IntentName"
@@ -1801,6 +1845,7 @@ func _create_enemy_panel(enemy: EnemyCombatState) -> PanelContainer:
 	next_intent_lbl.material = StageSkin.icon_material()  # for the shield; the words are grey already
 	next_intent_lbl.visible = false
 	vbox.add_child(next_intent_lbl)
+	_mark_screen(next_intent_lbl, &"sight")
 
 	# Click to target
 	panel.gui_input.connect(_on_enemy_input.bind(enemy))
@@ -1853,7 +1898,7 @@ func _passion_intent_readout(move: EnemyMove) -> String:
 ## The recoil glyph: a move that costs its own user (the Beast at the Stone's Breaking Blow)
 ## wears it beside the sword, and the cost beside the damage, so the body breaking is read
 ## before it happens. The tooltip on the intent spells it out.
-const SELF_COST_GLYPH := "↯"
+const SELF_COST_GLYPH := Glossary.SELF_COST_GLYPH
 
 
 ## The flat HP a move costs its own user (a DamageEffect with apply_to_source), or 0.
@@ -1864,49 +1909,15 @@ func _self_cost_of(move: EnemyMove) -> int:
 	return 0
 
 
-## The intent tooltip for a move that costs its user: what it does to you, then what it does
-## to him, with the recoil glyph as the thing to notice.
-func _self_cost_tooltip(move: EnemyMove, cost: int) -> String:
-	var to_you := ""
-	for e in move.effects:
-		if e is DamageEffect and not e.apply_to_source:
-			if e.hits > 1:
-				to_you = "Deals %d damage %d times to you. " % [e.value, e.hits]
-			else:
-				to_you = "Deals %d damage to you. " % e.value
-			break
-	return "%s\n%s%s Costs him %d HP, flat. The blow breaks the body that throws it." % [
-		move.move_name, to_you, SELF_COST_GLYPH, cost]
-
-
 ## The card a move puts into your piles (the Realm Shade's Unwrite), or null.
 static func added_card_of(move: EnemyMove) -> CardData:
-	for e in move.effects:
-		if e is AddCardEffect:
-			var card: CardData = e.card_to_add
-			if card == null and e.card_id != &"":
-				card = CardPool.build_card(e.card_id)
-			return card
-	return null
+	return Glossary.added_card_of(move)
 
 
-## The intent tooltip for a move that adds a card: which card, which pile, and what the card does
-## once drawn. "" for any other move.
+## The note's words for a move that adds a card: which card, which pile, and what the card does once
+## drawn. "" for any other move. The words live in the glossary.
 static func added_card_tooltip(move: EnemyMove) -> String:
-	var card := added_card_of(move)
-	if card == null:
-		return ""
-	var to_discard := false
-	for e in move.effects:
-		if e is AddCardEffect:
-			to_discard = e.to_discard
-			break
-	var line := "Shuffles a card called %s into your draw pile." % card.card_name
-	if to_discard:
-		line = "Adds a card called %s to your discard pile." % card.card_name
-	if card.unplayable:
-		line += " It cannot be played, and it takes up a place in your hand whenever you draw it."
-	return "%s\n%s" % [move.move_name, line]
+	return Glossary.added_card_tooltip(move)
 
 
 ## The swords and skull come from a system emoji font, in colours of their own. The page goes without
@@ -2108,22 +2119,11 @@ func _update_enemy_panel(enemy: EnemyCombatState) -> void:
 				value_str += " (pierce %d)" % pierce_eff.pierce
 				break
 		# A blow that costs its own user (the Beast at the Stone's Breaking Blow) takes the recoil
-		# glyph beside the sword, the cost beside the damage, and a tooltip that spells it out.
-		# Labels ignore the mouse by default, so the tooltip needs them to pass it; the tooltip
-		# is cleared again on any move without a cost.
+		# glyph beside the sword and the cost beside the damage; the intent's note spells it out.
 		var self_cost := _self_cost_of(enemy.current_intent)
 		if self_cost > 0:
 			icon += SELF_COST_GLYPH
 			value_str += " (%s%d)" % [SELF_COST_GLYPH, self_cost]
-			intent_lbl.tooltip_text = _self_cost_tooltip(enemy.current_intent, self_cost)
-			intent_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-			intent_name_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-		else:
-			intent_lbl.tooltip_text = added_card_tooltip(enemy.current_intent)
-			if intent_lbl.tooltip_text != "":
-				intent_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-				intent_name_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
-		intent_name_lbl.tooltip_text = intent_lbl.tooltip_text
 		# A self-heal intent (the Hollow Prelate) carries no status, so the BUFF branch
 		# leaves the readout blank; fill in the heal here so it's telegraphed.
 		for heal_eff in enemy.current_intent.effects:
@@ -2192,18 +2192,6 @@ func _refresh_ui() -> void:
 		var tier = RunManager.get_passion_tier()
 		passion_label.text = "Passion: %d (%s)" % [
 			RunManager.passion.current_value, PassionState.tier_name(tier)]
-		if RunManager.current_character:
-			var t = RunManager.current_character.passion_thresholds
-			var c = RunManager.current_character
-			passion_label.tooltip_text = (
-				"Passion determines which personality dominates.\n" +
-				"High = %s (Primary)  |  Low = %s (Secondary)\n\n" % [
-					c.primary_personality, c.secondary_personality] +
-				"Blazing: %d+  (Primary at full power)\n" % t[0] +
-				"Inspired: %d-%d  (Primary favored)\n" % [t[1], t[0] - 1] +
-				"Steady: %d-%d  (Balanced)\n" % [t[2], t[1] - 1] +
-				"Wavering: %d-%d  (Secondary favored)\n" % [t[3], t[2] - 1] +
-				"Hollow: <%d  (Secondary at full power)" % t[3])
 	else:
 		passion_label.text = "Passion: --"
 
