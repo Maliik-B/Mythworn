@@ -29,7 +29,7 @@ extends Node
 ## shown on the game over, demo end, act transition and title screens), which is held at a fixed
 ## elapsed time every frame, and by the sound manager, which is turned off. A shader's TIME (the map's
 ## water, the shaft) counts frames from the start of the engine, so each picture starts on a frame slot
-## of its own, fixed by its place in SHOTS, so a picture drawn alone with `--only` matches a full run's
+## of its own, fixed by its group and its place in SHOTS (see GROUP_STARTS), so a picture drawn alone with `--only` matches a full run's
 ## (measured: all but one pixel, by one level of one channel, on each of three pictures at 1280x720
 ## with the map behind them). Compare full runs with full runs when the answer must be exactly 0.
 ## A screen that changes scene by itself (the splash, after about 1.4 s) is drawn before it does.
@@ -71,7 +71,31 @@ const SHOTS := [
 	{"id": "pause_menu_settings", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
 	{"id": "pause_menu_save_failed", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
 	{"id": "title_earned_popup", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
+	# A second group, drawn after the first: the end screens in each state that changes what they
+	# build or how long a line of it runs.
+	{"id": "game_over_short", "scene": "res://scenes/game_over/game_over_scene.tscn", "hold": 180},
+	{"id": "game_over_long", "scene": "res://scenes/game_over/game_over_scene.tscn", "hold": 180},
+	{"id": "game_over_wide", "scene": "res://scenes/game_over/game_over_scene.tscn", "hold": 180},
+	{"id": "act_transition_bare", "scene": "res://scenes/act/act_transition_scene.tscn", "hold": 180},
+	{"id": "act_transition_relics", "scene": "res://scenes/act/act_transition_scene.tscn", "hold": 180},
+	{"id": "act_transition_realm", "scene": "res://scenes/act/act_transition_scene.tscn", "hold": 180},
+	{"id": "act_transition_final_relics", "scene": "res://scenes/act/act_transition_scene.tscn", "hold": 180},
+	{"id": "act_transition_demo", "scene": "res://scenes/act/act_transition_scene.tscn", "hold": 90},
+	{"id": "demo_end_bare", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_king", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_king_people", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_refused", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_champion", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_camelots_champion", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_abdicated", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_relics", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "demo_end_relics_few", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
 ]
+
+## Where each group of SHOTS starts. A picture's frame slot follows from its group, size and place in
+## it, and the groups are drawn in order, so a picture added to the end never moves the slot of one
+## drawn before it (and a shader's TIME, which counts frames, reads the same in an old picture).
+const GROUP_STARTS := [0, 26]
 
 ## The two sizes every screen is drawn at.
 const SIZES := [Vector2i(1920, 1080), Vector2i(1280, 720)]
@@ -89,6 +113,7 @@ const OUT_DEFAULT := "user://screen_proof"
 var _out := OUT_DEFAULT
 var _only: PackedStringArray = []
 var _slot := 0
+var _elapsed_ms := RUN_ELAPSED_MS
 var _bad_step := 0
 var _held_files: Array[String] = []
 var _character: CharacterData
@@ -116,7 +141,7 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	# The run's clock is held at one elapsed time, and the step is checked to be the fixed one.
-	RunManager.run_start_time = Time.get_ticks_msec() - RUN_ELAPSED_MS
+	RunManager.run_start_time = Time.get_ticks_msec() - _elapsed_ms
 	if absf(delta - 1.0 / 60.0) > 0.0001:
 		_bad_step += 1
 
@@ -258,15 +283,20 @@ func _run() -> void:
 		await get_tree().process_frame
 
 	var taken := 0
-	# One size at a time, so the window is resized once; a picture's slot is fixed by its size and place.
-	for size_index in SIZES.size():
-		for i in SHOTS.size():
-			var shot: Dictionary = SHOTS[i]
-			if not _wanted(shot["id"]):
-				continue
-			_slot = size_index * SHOTS.size() + i
-			await _draw(shot, SIZES[size_index])
-			taken += 1
+	# One group and one size at a time, so the window is resized once for each; a picture's slot is
+	# fixed by its group, size and place in the group, whichever of them `--only` leaves out.
+	var slot := 0
+	for g in GROUP_STARTS.size():
+		var first: int = GROUP_STARTS[g]
+		var last: int = GROUP_STARTS[g + 1] if g + 1 < GROUP_STARTS.size() else SHOTS.size()
+		for size_index in SIZES.size():
+			for i in range(first, last):
+				var shot: Dictionary = SHOTS[i]
+				_slot = slot + i - first
+				if _wanted(shot["id"]):
+					await _draw(shot, SIZES[size_index])
+					taken += 1
+			slot += last - first
 	_clear_held_files()
 	print("== SCREEN PROOF: %d pictures in %s ==" % [taken, _out])
 	if _bad_step > 0:
@@ -330,7 +360,7 @@ func _draw(shot: Dictionary, size: Vector2i) -> void:
 	_prepare(id)
 	screen = (load(shot["behind"] if is_overlay else shot["scene"]) as PackedScene).instantiate()
 	viewport.add_child(screen)
-	_use(id, screen)
+	await _use(id, screen)
 	if is_overlay:
 		for i in 30:
 			await get_tree().process_frame
@@ -354,6 +384,7 @@ func _draw(shot: Dictionary, size: Vector2i) -> void:
 ## What every picture starts from: the generator seeded, the profile and the save as a fresh player's.
 func _reset_world() -> void:
 	seed(GLOBAL_SEED)
+	_elapsed_ms = RUN_ELAPSED_MS
 	_clear_held_files()
 	ProfileManager.music_volume = 100.0
 	ProfileManager.sfx_volume = 100.0
@@ -429,7 +460,7 @@ func _midrun() -> void:
 	RunManager.current_hp = RunManager.max_hp - 17
 	RunManager.add_relic(RelicPool.get_relic_by_name("Crimson Ink"))
 	# The timer is held at one reading from the first frame, so what a screen builds from it is fixed.
-	RunManager.run_start_time = Time.get_ticks_msec() - RUN_ELAPSED_MS
+	RunManager.run_start_time = Time.get_ticks_msec() - _elapsed_ms
 	RunManager.run_stats = {"cards_played": 37, "damage_dealt": 412, "damage_taken": 96,
 		"enemies_killed": 9, "gold_earned": 188, "floors_cleared": 6}
 
@@ -446,6 +477,28 @@ func _midrun_map() -> void:
 		if map.get_node(id).next_nodes.is_empty():
 			break
 		id = map.get_node(id).next_nodes[0]
+
+
+## Sets how far into its run the end screens read, now and on every frame after.
+func _elapse(ms: int) -> void:
+	_elapsed_ms = ms
+	RunManager.run_start_time = Time.get_ticks_msec() - ms
+
+
+## The run with nothing carried and no passion: the rows an end screen shows only for them are left out.
+func _bare() -> void:
+	RunManager.relics.clear()
+	RunManager.passion = null
+
+
+## Relics besides the one a run carries (eleven, or the first `count`), so a line that lists them runs long.
+func _many_relics(count := 11) -> void:
+	for relic_name in ["The Oath-Ring", "Barrow-Warden's Mail", "Annotated Bestiary", "Writ of Precedence",
+			"The Long Ledger", "Steadfast Binding", "Scattered Pages", "Gilded Bookmark", "Prologue Scroll",
+			"Sanguine Tome", "Wellspring of Resolve"].slice(0, count):
+		var relic := RelicPool.get_relic_by_name(relic_name)
+		if relic != null:
+			RunManager.add_relic(relic)
 
 
 ## Sets the run state a picture is drawn in, before its screen is made. A screen that needs none
@@ -497,6 +550,80 @@ func _prepare(id: String) -> void:
 			_midrun()
 			_midrun_map()
 			RunManager.has_save = true
+		"game_over_short":
+			# A run lost on its first floor: every figure at its least.
+			_midrun()
+			_elapse(4000)
+			RunManager.run_stats = {"cards_played": 0, "damage_dealt": 0, "damage_taken": 0,
+				"enemies_killed": 0, "gold_earned": 0, "floors_cleared": 0}
+		"game_over_long":
+			_midrun()
+			_elapse(7634000)
+			RunManager.run_stats = {"cards_played": 98765, "damage_dealt": 1234567, "damage_taken": 345678,
+				"enemies_killed": 1234, "gold_earned": 98765, "floors_cleared": 148}
+		"game_over_wide":
+			# Figures long enough to set the statistics panel's width.
+			_midrun()
+			_elapse(7634000)
+			RunManager.run_stats = {"cards_played": 9876543210987654, "damage_dealt": 1234567890123456789,
+				"damage_taken": 3456789012345678, "enemies_killed": 123456789012, "gold_earned": 98765432109876,
+				"floors_cleared": 148}
+		"act_transition_bare":
+			# Act 2 done with nothing carried and no passion to report.
+			_midrun()
+			_bare()
+			RunManager.current_act = 2
+		"act_transition_relics":
+			_midrun()
+			_many_relics()
+			RunManager.current_act = 2
+		"act_transition_realm":
+			# Act 1 done in a realm that is not Camelot, which goes on to Act 2 and has no crown to tell.
+			_midrun()
+			RunManager.current_realm_id = &"yggdrasil"
+			RunManager.current_act = 1
+		"act_transition_final_relics":
+			_midrun()
+			_many_relics()
+			RunManager.current_act = RunManager.MAX_ACTS
+		"act_transition_demo":
+			# Act 1 in Camelot: the screen hands on to the demo's end and shows nothing meanwhile.
+			_midrun()
+			RunManager.current_act = 1
+		"demo_end_bare":
+			_midrun()
+			_bare()
+		"demo_end_king":
+			_midrun()
+			RunManager.earned_title_ids.assign([&"king_of_camelot"])
+		"demo_end_king_people":
+			_midrun()
+			RunManager.earned_title_ids.assign([&"king_of_camelot", &"peoples_champion"])
+			RunManager.set_realm_standing(&"camelot", RunManager.PEOPLES_CHAMPION_THRESHOLD + 5)
+		"demo_end_refused":
+			_midrun()
+			RunManager.add_relic(RelicPool.get_relic_by_name("Excalibur"))
+			RunManager.set_realm_standing(&"camelot", RunManager.PEOPLES_CHAMPION_THRESHOLD + 5)
+		"demo_end_champion":
+			# The title this earns is awarded as the screen opens.
+			_midrun()
+			RunManager.set_realm_standing(&"camelot", RunManager.PEOPLES_CHAMPION_THRESHOLD + 5)
+		"demo_end_camelots_champion":
+			_midrun()
+			RunManager.earned_title_ids.assign([&"camelots_champion"])
+		"demo_end_abdicated":
+			_midrun()
+			RunManager.has_abdicated = true
+		"demo_end_relics":
+			# Every row there is, with a relic list and a title list long enough to set the panel's width.
+			_midrun()
+			_many_relics()
+			RunManager.earned_title_ids.assign([&"king_of_camelot", &"camelots_champion", &"peoples_champion",
+				&"swords_bearer"])
+		"demo_end_relics_few":
+			# A relic list long enough to widen the panel and short enough to fit the screen.
+			_midrun()
+			_many_relics(3)
 		_:
 			push_error("SCREEN PROOF: no state is set for %s" % id)
 
@@ -506,3 +633,11 @@ func _prepare(id: String) -> void:
 func _use(id: String, screen: Node) -> void:
 	if id == "vn_scene_choice":
 		screen._skip()
+	elif id == "act_transition_demo":
+		# The screen has asked for the scene change that follows it; the fade is stopped after its
+		# first step, so the change never comes and the picture is of the screen as it waits.
+		for i in 3:
+			await get_tree().process_frame
+			for t in get_tree().get_processed_tweens():
+				t.kill()
+		SceneTransition._overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
