@@ -1,7 +1,13 @@
 extends Control
 ## Shows 3 relic choices after elite/boss combat. Player picks one or skips.
+## The layout is in the scene file; the relic panels and the lines the run fills in are made here.
 
 var relic_choices: Array[RelicData] = []
+
+@onready var _subtitle: Label = %Subtitle
+@onready var _relic_row: HBoxContainer = %RelicRow
+@onready var _skip_button: Button = %SkipButton
+@onready var _owned_label: Label = %OwnedLabel
 
 
 func _ready() -> void:
@@ -10,99 +16,27 @@ func _ready() -> void:
 
 	relic_choices = RewardOffers.relic_choices(is_boss)
 
-	_build_ui()
+	_fill_ui()
 
 
 # ============================================================
 # UI
 # ============================================================
 
-func _build_ui() -> void:
-	var bg = ColorRect.new()
-	bg.color = Color(0.07, 0.06, 0.15)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-
-	# Vignette
-	var vignette = ColorRect.new()
-	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var mat = ShaderMaterial.new()
-	var shader = Shader.new()
-	shader.code = """
-shader_type canvas_item;
-void fragment() {
-	vec2 uv = UV - 0.5;
-	float dist = length(uv) * 1.4;
-	float vig = smoothstep(0.3, 1.0, dist);
-	COLOR = vec4(0.0, 0.0, 0.0, vig * 0.5);
-}
-"""
-	mat.shader = shader
-	vignette.material = mat
-	add_child(vignette)
-
-	# What a keyword in a relic's words means, on hover.
-	add_child(HoverNote.new())
-
-	var margin = MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 60)
-	margin.add_theme_constant_override("margin_right", 60)
-	margin.add_theme_constant_override("margin_top", 50)
-	margin.add_theme_constant_override("margin_bottom", 50)
-	add_child(margin)
-
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 30)
-	margin.add_child(vbox)
-
-	# Title
-	var title = Label.new()
-	title.text = "Relic Reward"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 36)
-	title.add_theme_color_override("font_color", Color(0.95, 0.7, 0.2))
-	vbox.add_child(title)
-
-	var subtitle = Label.new()
-	subtitle.text = "Choose a relic"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 20)
-	subtitle.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
-	vbox.add_child(subtitle)
-
-	# Relic choices
-	var row = HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 30)
-	vbox.add_child(row)
-
+func _fill_ui() -> void:
 	for relic in relic_choices:
-		row.add_child(_create_relic_panel(relic))
+		_relic_row.add_child(_create_relic_panel(relic))
 
 	if relic_choices.size() == 0:
-		subtitle.text = "You've collected all available relics!"
-		subtitle.add_theme_color_override("font_color", Color(0.95, 0.7, 0.2))
+		_subtitle.text = "You've collected all available relics!"
+		_subtitle.add_theme_color_override("font_color", Color(0.95, 0.7, 0.2))
 
-	# Skip button
-	var skip_btn = Button.new()
-	skip_btn.text = "Skip"
-	skip_btn.custom_minimum_size = Vector2(180, 50)
-	skip_btn.add_theme_font_size_override("font_size", 18)
-	skip_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	skip_btn.pressed.connect(_on_skip)
-	vbox.add_child(skip_btn)
+	_skip_button.pressed.connect(_on_skip)
 
-	# Owned relics display
+	# Owned relics display: a line when a relic is carried, and none otherwise.
+	_owned_label.visible = RunManager.relics.size() > 0
 	if RunManager.relics.size() > 0:
-		var owned_label = Label.new()
-		owned_label.text = "Owned: " + ", ".join(RunManager.get_owned_relic_names())
-		owned_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		owned_label.add_theme_font_size_override("font_size", 14)
-		owned_label.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
-		owned_label.autowrap_mode = TextServer.AUTOWRAP_WORD
-		vbox.add_child(owned_label)
+		_owned_label.text = "Owned: " + ", ".join(RunManager.get_owned_relic_names())
 
 
 func _create_relic_panel(relic: RelicData) -> PanelContainer:

@@ -155,6 +155,7 @@ func _ready() -> void:
 	_test_act_one_titles()
 	_test_crown_is_offered()
 	_test_card_reward_fills_its_file()
+	_test_relic_reward_fills_its_file()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3040,6 +3041,10 @@ const LAYOUT_IN_SCENE := [
 		"Margin/Column/GoldLine", "Margin/Column/Subtitle", "Margin/Column/CardRow", "Margin/Column/SkipButton",
 		"Margin/Column/Foot", "Margin/Column/Foot/DeckLabel", "Margin/Column/Foot/HpLabel",
 		"Margin/Column/Foot/GoldTotalLabel"]},
+	{"scene": "res://scenes/reward/relic_reward_scene.tscn", "added": 0, "after": "", "before": "",
+		"named": ["Background", "Vignette", "HoverNote", "Margin", "Margin/Column", "Margin/Column/Title",
+		"Margin/Column/Subtitle", "Margin/Column/RelicRow", "Margin/Column/SkipButton",
+		"Margin/Column/OwnedLabel"]},
 ]
 
 
@@ -3300,6 +3305,58 @@ func _test_card_reward_fills_its_file() -> void:
 	paid.free()
 	_check("the card reward shows its gold line only when gold was paid, and a face for each card offered",
 		none_ok and paid_ok)
+
+
+## The relic reward keeps its layout in its scene file: the relic row is empty in the file and holds a
+## panel per relic offered once the screen is open, the line listing what is carried is in the file
+## and shown only when a relic is, and with nothing left to offer the subtitle says so in its other
+## colour.
+func _test_relic_reward_fills_its_file() -> void:
+	print("-- The relic reward --")
+	var relic_path := "res://scenes/reward/relic_reward_scene.tscn"
+	var relic_file: Control = load(relic_path).instantiate()
+	_check("the relic row is empty in the relic reward's scene file",
+		relic_file.get_node("Margin/Column/RelicRow").get_child_count() == 0)
+	relic_file.free()
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 20261228)
+	RunManager.relics.clear()
+	var bare: Control = load(relic_path).instantiate()
+	get_tree().root.add_child(bare)
+	var bare_ok: bool = not bare.get_node("Margin/Column/OwnedLabel").visible \
+		and bare.get_node("Margin/Column/RelicRow").get_child_count() == bare.relic_choices.size() \
+		and bare.get_node("Margin/Column/RelicRow").get_child_count() == 3
+	bare.free()
+	RunManager.add_relic(RelicPool.get_relic_by_name("Crimson Ink"))
+	var held: Control = load(relic_path).instantiate()
+	get_tree().root.add_child(held)
+	var owned: Label = held.get_node("Margin/Column/OwnedLabel")
+	var held_ok: bool = owned.visible and owned.text == "Owned: Crimson Ink"
+	# The hover note comes from the file too: a pointer resting on a marked panel raises it.
+	var note: HoverNote = held.get_node("HoverNote")
+	var marked: Control = held.get_node("Margin/Column/RelicRow").get_child(0)
+	HoverNote.mark(marked, "Block", "Stops damage.")
+	note.tick(marked, 0)
+	var waiting: bool = note._panel == null
+	note.tick(marked, int(HoverNote.SHOW_DELAY_SEC * 1000.0))
+	var note_ok: bool = waiting and note._panel != null and note._panel.is_inside_tree() and note._panel.visible \
+		and note.layer == 98 and note.process_mode == Node.PROCESS_MODE_ALWAYS
+	held.free()
+	_check("the relic reward lists what is carried only when a relic is, and a panel for each relic offered",
+		bare_ok and held_ok)
+	_check("the hover note in the relic reward's scene file opens on a relic the pointer rests on", note_ok)
+
+	for relic_name in ["Sanguine Tome", "The Index", "Rubric", "Flourish"]:
+		RunManager.add_relic(RelicPool.get_relic_by_name(relic_name))
+	RunManager.pending_relic_is_boss = true
+	var spent: Control = load(relic_path).instantiate()
+	get_tree().root.add_child(spent)
+	var spent_subtitle: Label = spent.get_node("Margin/Column/Subtitle")
+	var spent_ok: bool = spent.get_node("Margin/Column/RelicRow").get_child_count() == 0 \
+		and spent_subtitle.text == "You've collected all available relics!" \
+		and spent_subtitle.get_theme_color("font_color") == Color(0.95, 0.7, 0.2)
+	spent.free()
+	_check("the relic reward with nothing left to offer says so, in its other colour, with no panel", spent_ok)
 
 
 ## A run at the end of Camelot's first act with no title earned. The standing is written straight in,
