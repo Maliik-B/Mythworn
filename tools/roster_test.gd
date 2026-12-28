@@ -119,6 +119,8 @@ func _ready() -> void:
 	_test_harness_copy_matches_engine()
 	_test_harness_copy_card_rules()
 	_test_harness_copy_new_rules()
+	_test_engine_snapshot()
+	_test_planner_reads_no_private_field()
 	_test_area_passion_counts_every_enemy_struck()
 	_test_harness_policy_decides()
 	await _test_map_flourish()
@@ -4327,6 +4329,143 @@ func _test_harness_copy_new_rules() -> void:
 	RunManager.passion.current_value = saved_passion
 	RunManager.relics.assign(saved_relics)
 	RunManager.active_title_slots.assign(saved_titles)
+
+
+## What the engine hands a copy of its fight (snapshot): each field reads true on a fight built to
+## hold it, and reads spent once the fight has spent it. Nothing is held, nothing reads.
+func _test_engine_snapshot() -> void:
+	var saved_relics := RunManager.relics.duplicate()
+	var saved_titles := RunManager.active_title_slots.duplicate()
+	var saved_pack := RunManager.consumables.duplicate()
+	var saved_passion: int = RunManager.passion.current_value
+	RunManager.relics.clear()
+	RunManager.consumables.clear()
+	RunManager.active_title_slots.assign([&"", &""])
+	RunManager.passion.current_value = 0
+
+	var bare := _policy_fight([], 80, [_one_move_enemy("Target", 100, 0)])
+	var s := bare.snapshot()
+	var all_clear := true
+	for k in s:
+		var v = s[k]
+		all_clear = all_clear and (v == false if v is bool else v == 0)
+	_check("the snapshot of a fight holding nothing reads nothing (%d fields)" % s.size(), all_clear and s.size() == 10)
+	bare.free()
+
+	# Blooded Edge and Momentum: owed to the first hit, climbing a hit at a time, gone with the turn.
+	var blooded := RelicPool.get_relic_by_name("Blooded Edge")
+	var momentum := RelicPool.get_relic_by_name("Momentum")
+	RunManager.add_relic(blooded)
+	RunManager.add_relic(momentum)
+	var eng := _policy_fight([], 80, [_one_move_enemy("Striker", 100, 6)])
+	s = eng.snapshot()
+	_check("snapshot: Blooded Edge owes its value (%d) and Momentum its rise (%d) a hit, nothing climbed yet" % [
+		blooded.value, momentum.value],
+		s["blooded_edge"] == blooded.value and s["momentum_per_hit"] == momentum.value and s["momentum"] == 0)
+	var twice := _neutral_attack("Twice", 1, 4)
+	twice.effects[0].hits = 2
+	eng.piles.hand.append(twice)
+	eng.play_card(twice, eng.enemies[0].stats)
+	s = eng.snapshot()
+	_check("snapshot: after a two-hit attack Blooded Edge is spent and Momentum has climbed twice (%d)" % s["momentum"],
+		s["blooded_edge"] == 0 and s["momentum"] == 2 * momentum.value)
+	eng.end_player_turn()
+	_check("snapshot: Momentum starts the next turn at 0, the rise a hit stays",
+		eng.snapshot()["momentum"] == 0 and eng.snapshot()["momentum_per_hit"] == momentum.value)
+	eng.free()
+	RunManager.relics.clear()
+
+	# The Scabbard's guard, the Girdle's stand and the Merciful's mend are read off what is worn.
+	var girdle := RelicPool.get_relic_by_name("The Green Girdle")
+	var scabbard := RelicPool.get_relic_by_name("Excalibur's Scabbard")
+	RunManager.add_relic(girdle)
+	RunManager.add_relic(scabbard)
+	RunManager.active_title_slots.assign([&"the_merciful", &""])
+	var mercy: int = RunManager.get_title_passive_total(TitleData.EffectType.HEAL_ON_ENEMY_DEATH)
+	var heavy := _policy_fight([], 9, [_one_move_enemy("Heavy", 100, 40)])
+	s = heavy.snapshot()
+	_check("snapshot: the Scabbard's guard (%d), the Girdle's stand (%d) and the Merciful's mend (%d)" % [
+		scabbard.value2, girdle.value2, mercy],
+		s["scabbard"] == scabbard.value2 and s["girdle"] == girdle.value2 and s["mercy"] == mercy
+		and mercy > 0 and girdle.value2 > 0 and scabbard.value2 > 0)
+	heavy.end_player_turn()
+	s = heavy.snapshot()
+	_check("snapshot: the blow the Girdle turned spends it (the player stands, on %d), the rest stays" %
+		heavy.player_stats.current_hp,
+		s["girdle"] == 0 and heavy.player_stats.current_hp > 0 and s["scabbard"] == scabbard.value2
+		and s["mercy"] == mercy)
+	heavy.free()
+	RunManager.relics.clear()
+
+	# The Compassionate's mend: held, then spent on the first drop below half.
+	RunManager.active_title_slots.assign([&"the_compassionate", &""])
+	var clutch: int = RunManager.get_title_passive_total(TitleData.EffectType.CLUTCH_HEAL)
+	var hard := _policy_fight([], 40, [_one_move_enemy("Hard", 100, 30)])
+	_check("snapshot: the Compassionate's mend reads %d before the drop" % clutch,
+		clutch > 0 and hard.snapshot()["clutch"] == clutch)
+	hard.end_player_turn()
+	_check("snapshot: the first drop below half spends it (player on %d)" % hard.player_stats.current_hp,
+		hard.snapshot()["clutch"] == 0)
+	hard.free()
+
+	# The Unfading's echo: until the first card of the fight is played.
+	RunManager.active_title_slots.assign([&"the_unfading", &""])
+	var echo := _policy_fight([], 80, [_one_move_enemy("Target", 100, 0)])
+	_check("snapshot: the Unfading's echo is waiting at the start", echo.snapshot()["unfading"] == true)
+	var jab := _neutral_attack("Jab", 1, 4)
+	echo.piles.hand.append(jab)
+	echo.play_card(jab, echo.enemies[0].stats)
+	_check("snapshot: the first card played spends the echo", echo.snapshot()["unfading"] == false)
+	echo.free()
+	RunManager.active_title_slots.assign([&"", &""])
+
+	# Blade Oil and a Favour: armed by using them, spent by the hit and the blow they meet.
+	var oil_item := ConsumablePool.get_consumable(&"blade_oil")
+	var favour_item := ConsumablePool.get_consumable(&"champions_favour")
+	RunManager.consumables.append(oil_item)
+	RunManager.consumables.append(favour_item)
+	var arm := _policy_fight([], 80, [_one_move_enemy("Striker", 100, 6)])
+	_check("snapshot: no oil poured and no Favour armed before the pack is used",
+		arm.snapshot()["blade_oil"] == 0 and arm.snapshot()["favour"] == false)
+	arm.use_consumable(oil_item)
+	arm.use_consumable(favour_item)
+	s = arm.snapshot()
+	_check("snapshot: the oil reads %d and the Favour is armed" % oil_item.value,
+		s["blade_oil"] == oil_item.value and oil_item.value > 0 and s["favour"] == true)
+	var stab := _neutral_attack("Stab", 1, 4)
+	arm.piles.hand.append(stab)
+	arm.play_card(stab, arm.enemies[0].stats)
+	_check("snapshot: the first hit spends the oil", arm.snapshot()["blade_oil"] == 0 and arm.snapshot()["favour"] == true)
+	arm.end_player_turn()
+	_check("snapshot: the first blow that lands on the player spends the Favour", arm.snapshot()["favour"] == false)
+	arm.free()
+
+	RunManager.passion.current_value = saved_passion
+	RunManager.relics.assign(saved_relics)
+	RunManager.active_title_slots.assign(saved_titles)
+	RunManager.consumables.assign(saved_pack)
+
+
+## The planner reads the engine through its public functions and fields. A scan of tools/harness_combat:
+## no line names a private variable or function of the engine behind a dot.
+func _test_planner_reads_no_private_field() -> void:
+	var engine_src := FileAccess.get_file_as_string("res://scripts/core/combat_engine.gd")
+	var planner_src := FileAccess.get_file_as_string("res://tools/harness_combat.gd")
+	var decl := RegEx.new()
+	decl.compile("(?m)^(?:var|func|const|static var)\\s+(_[A-Za-z0-9_]+)")
+	var private_names := {}
+	for m in decl.search_all(engine_src):
+		private_names[m.get_string(1)] = true
+	var found: Array[String] = []
+	var n := 0
+	for raw in planner_src.split("\n"):
+		n += 1
+		var code: String = raw.split("#")[0]
+		for name in private_names:
+			if code.contains("." + name):
+				found.append("line %d: .%s" % [n, name])
+	_check("the engine declares private names to look for (%d)" % private_names.size(), private_names.size() > 20)
+	_check("tools/harness_combat reads no private field or function of the engine %s" % str(found), found.is_empty())
 
 
 ## The harness player's choices on hands with a known best play under the one currency (HP

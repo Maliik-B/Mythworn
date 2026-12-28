@@ -459,6 +459,7 @@ func _line_copy(eng: CombatEngine) -> Dictionary:
 	var powers := {}
 	for p in ps.powers:
 		powers[p.id] = ps.powers[p]
+	var carried := eng.snapshot()
 	return {
 		"foes": foes, "php": ps.current_hp, "pmax": ps.max_hp, "pblock": ps.block,
 		"pstr": ps.get_status_stacks(StatusEffects.STRENGTH),
@@ -469,15 +470,14 @@ func _line_copy(eng: CombatEngine) -> Dictionary:
 		"ppoison": ps.get_status_stacks(StatusEffects.POISON),
 		"powers": powers, "energy": eng.energy,
 		"passion": RunManager.passion.current_value if RunManager.passion else 0,
-		"momentum": eng._momentum, "blooded": eng._blooded_edge_pending, "draws": 0,
-		# What the engine carries beyond the first model: a Blade Oil poured and waiting, a Favour
-		# armed, the Girdle's and the Compassionate's one-time saves (the HP they leave you at, the
-		# mend; 0 once spent), the Unfading's echo not yet used, and the combat flags a card raised
-		# for another to spend (the hawk's Wait On).
-		"oil": eng._blade_oil_pending, "ward": eng._favour_ward,
-		"girdle": eng._girdle_hp if eng._girdle_ward else 0,
-		"clutch": eng._clutch_heal if not eng._clutch_used else 0,
-		"echo": eng._unfading_pending, "flags": eng.combat_flags.duplicate(),
+		"momentum": carried["momentum"], "blooded": carried["blooded_edge"], "draws": 0,
+		# What the engine carries beyond the first model, read through its snapshot: a Blade Oil
+		# poured and waiting, a Favour armed, the Girdle's and the Compassionate's one-time saves
+		# (the HP they leave you at, the mend; 0 once spent), the Unfading's echo not yet used, and
+		# the combat flags a card raised for another to spend (the hawk's Wait On).
+		"oil": carried["blade_oil"], "ward": carried["favour"],
+		"girdle": carried["girdle"], "clutch": carried["clutch"],
+		"echo": carried["unfading"], "flags": eng.combat_flags.duplicate(),
 	}
 
 
@@ -755,7 +755,7 @@ func _sim_enemy_turn(_eng: CombatEngine, ctx: Dictionary, line: Dictionary) -> v
 		if f["stun"] > 0:
 			f["stun"] -= 1
 		elif f["unknown_intent"] or f["intent"] == null:
-			_enemy_strikes(ctx, line, f, _moves_of(f, f["phase"], 0, _hp_frac(f))[0], 0)
+			_enemy_strikes(ctx, line, f, _moves_of(f, f["phase"], 0, _hp_frac(f))["damage"], 0)
 		else:
 			for e in f["intent"].effects:
 				_enemy_effect(ctx, line, f, e)
@@ -885,8 +885,8 @@ func _future_loss(_eng: CombatEngine, ctx: Dictionary, line: Dictionary) -> floa
 	var curses := 0.0
 	for f in foes:
 		var m := _moves_of(f, f["phase"], f["strength"], _hp_frac(f))
-		rally += m[3]
-		curses += m[6]
+		rally += m["rally"]
+		curses += m["curses"]
 	var pool := 0.0
 	var order: Array = []  # [kill-order key, enemy, its segments]
 	for f in foes:
@@ -961,14 +961,16 @@ func _future_loss(_eng: CombatEngine, ctx: Dictionary, line: Dictionary) -> floa
 func _segments(f: Dictionary, rally: float) -> Array:
 	var data: EnemyData = f["data"]
 	var m := _moves_of(f, f["phase"], f["strength"], _hp_frac(f))
-	var segs: Array = [[float(f["hp"] + f["block"]), m[0], (m[2] + rally) * m[1], m[4] + m[5], 0.0]]
+	var segs: Array = [[float(f["hp"] + f["block"]), m["damage"], (m["self_strength"] + rally) * m["hits"],
+		m["block"] + m["heal"], 0.0]]
 	for p in range(f["phase"] + 1, data.phase_hps.size()):
 		var strength: int = data.phase_enter_self_strength[p] \
 			if data.phase_enter_self_strength.size() > p else 0
 		var lash: float = float(data.phase_enter_damage[p]) \
 			if data.phase_enter_damage.size() > p else 0.0
 		var mp := _moves_of(f, p, strength, 1.0)
-		segs.append([float(data.phase_hps[p]), mp[0], (mp[2] + rally) * mp[1], mp[4] + mp[5], lash])
+		segs.append([float(data.phase_hps[p]), mp["damage"], (mp["self_strength"] + rally) * mp["hits"],
+			mp["block"] + mp["heal"], lash])
 	return segs
 
 
@@ -1006,46 +1008,55 @@ func _focus_index(line: Dictionary) -> int:
 
 ## An enemy's average damage per turn at its current HP and Strength.
 func _attack_rate(f: Dictionary) -> float:
-	return _moves_of(f, f["phase"], f["strength"], _hp_frac(f))[0]
+	return _moves_of(f, f["phase"], f["strength"], _hp_frac(f))["damage"]
 
 
 func _hp_frac(f: Dictionary) -> float:
 	return float(f["hp"]) / maxf(1.0, f["max"])
 
 
-## An enemy's moveset in a phase, averaged by weight over the moves it could pick at that HP:
-## [damage per turn at that Strength, hits per turn, Strength it gains, Strength it rallies to
-## every ally (itself included), block, healing, cards it shuffles into the player's deck].
-## A moveset with no HP-gated moves gives the same answer at any HP, so it is kept per Strength.
-func _moves_of(f: Dictionary, phase: int, strength: int, hp_frac: float) -> Array:
+## An enemy's moveset in a phase, averaged by weight over the moves it could pick at that HP, as a
+## row of named figures: "damage" per turn at that Strength, "hits" per turn, "self_strength" it
+## gains, "rally" (Strength it gives every ally, itself included), "block", "heal" and "curses" (cards
+## it shuffles into the player's deck). A moveset with no HP-gated moves gives the same answer at any
+## HP, so it is kept per Strength. Rows are dictionaries, not objects: the memo outlives the combat
+## that filled it, and the suite's count of objects a finished combat leaves behind must not depend on
+## which Strengths that combat happened to see.
+func _moves_of(f: Dictionary, phase: int, strength: int, hp_frac: float) -> Dictionary:
 	var digest: Dictionary = _digest(f["data"], phase)
 	var memo: Dictionary = digest["memo"]
 	if not digest["banded"] and memo.has(strength):
 		return memo[strength]
-	var out := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var out := {"damage": 0.0, "hits": 0.0, "self_strength": 0.0, "rally": 0.0, "block": 0.0,
+		"heal": 0.0, "curses": 0.0}
 	var weight := 0.0
 	for d in digest["moves"]:
-		if hp_frac < d[1] - 0.0001 or hp_frac > d[2] + 0.0001:
+		if hp_frac < d["min_hp"] - 0.0001 or hp_frac > d["max_hp"] + 0.0001:
 			continue
-		var w: float = d[0]
+		var w: float = d["weight"]
 		weight += w
 		var dmg := 0.0
-		for part in d[3]:
-			dmg += maxi(0, part[0] + strength) * part[1]
-		out[0] += w * dmg
-		for k in range(1, 7):
-			out[k] += w * d[k + 3]
+		for part in d["parts"]:
+			dmg += maxi(0, part.x + strength) * part.y
+		out["damage"] += w * dmg
+		out["hits"] += w * d["hits"]
+		out["self_strength"] += w * d["self_strength"]
+		out["rally"] += w * d["ally_strength"]
+		out["block"] += w * d["block"]
+		out["heal"] += w * d["heal"]
+		out["curses"] += w * d["curses"]
 	if weight > 0.0:
-		for k in 7:
+		for k in out:
 			out[k] /= weight
 	if not digest["banded"]:
 		memo[strength] = out
 	return out
 
 
-## A phase's moves read once per combat: whether any move is HP-gated, each move as [weight, min
-## HP fraction, max HP fraction, damage parts as [value, hits], hits, Strength gained, Strength
-## rallied, block, healing, cards shuffled in], and a memo of averages by Strength.
+## A phase's moves read once per combat: whether any move is HP-gated, each move as a row of named
+## figures ("weight", "min_hp" and "max_hp" as fractions, "parts" as Vector2i of damage and hits,
+## "hits", "self_strength", "ally_strength", "block", "heal", "curses"), and a memo of averages by
+## Strength.
 func _digest(data: EnemyData, phase: int) -> Dictionary:
 	if not _move_info.has(data):
 		_move_info[data] = {}
@@ -1058,38 +1069,33 @@ func _digest(data: EnemyData, phase: int) -> Dictionary:
 	for m in moves:
 		if m.min_hp_percent > 0.0 or m.max_hp_percent < 1.0:
 			banded = true
-		var parts: Array = []
-		var hits := 0
-		var self_str := 0
-		var ally_str := 0
-		var block := 0
-		var heal := 0
-		var curses := 0
+		var row := {"weight": m.weight, "min_hp": m.min_hp_percent, "max_hp": m.max_hp_percent,
+			"parts": [], "hits": 0, "self_strength": 0, "ally_strength": 0, "block": 0, "heal": 0,
+			"curses": 0}
 		for e in m.effects:
 			if e is DamageEffect:
 				if e.apply_to_source:
 					# A blow that costs its user: HP it loses each turn it throws it, which the
 					# race counts as healing below zero on its own bar.
-					heal -= e.value
+					row["heal"] -= e.value
 				else:
-					parts.append([e.value, e.hits])
-					hits += e.hits
+					row["parts"].append(Vector2i(e.value, e.hits))
+					row["hits"] += e.hits
 			elif e is StatusApplyEffect and e.status_effect == StatusEffects.STRENGTH:
 				if e.apply_to_allies:
-					ally_str += e.value
+					row["ally_strength"] += e.value
 				elif e.apply_to_source:
-					self_str += e.value
+					row["self_strength"] += e.value
 			elif e is BlockEffect:
-				block += e.value
+				row["block"] += e.value
 			elif e is HealEffect and e.apply_to_source:
-				heal += e.value
+				row["heal"] += e.value
 			elif e is AddCardEffect:
-				curses += 1
+				row["curses"] += 1
 			elif e is StatusApplyEffect and e.status_effect == StatusEffects.POISON \
 					and not e.apply_to_source and not e.apply_to_allies:
-				parts.append([e.value * (e.value + 1) / 2, 1])  # every tick it will deal
-		out.append([m.weight, m.min_hp_percent, m.max_hp_percent, parts, hits, self_str, ally_str,
-			block, heal, curses])
+				row["parts"].append(Vector2i(e.value * (e.value + 1) / 2, 1))  # every tick it will deal
+		out.append(row)
 	var digest := {"banded": banded, "moves": out, "memo": {}}
 	by_phase[phase] = digest
 	return digest
@@ -1138,9 +1144,10 @@ func _context(eng: CombatEngine, commit: bool, commit_target: int) -> Dictionary
 	ctx["pmax_passion"] = RunManager.passion.max_value if RunManager.passion else 100
 	ctx["center"] = RunManager.passion_center()
 	ctx["sword"] = eng.sword_bonus()
-	ctx["scabbard"] = eng._scabbard_guard
-	ctx["mercy"] = eng._mercy_heal
-	ctx["momentum_per_hit"] = eng._momentum_per_hit
+	var carried := eng.snapshot()
+	ctx["scabbard"] = carried["scabbard"]
+	ctx["mercy"] = carried["mercy"]
+	ctx["momentum_per_hit"] = carried["momentum_per_hit"]
 	ctx["pole_dir"] = pole_dir
 	ctx["pole_target"] = commit_target
 	ctx["passion0"] = passion0

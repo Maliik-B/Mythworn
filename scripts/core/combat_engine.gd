@@ -321,6 +321,25 @@ static func flat_bonus_for_preview(source: CombatantStats, hit_index: int = 0) -
 	return live.flat_bonus_now(true, hit_index)
 
 
+## What a copy of this fight needs beyond its public state, read at this moment and changing
+## nothing: the Momentum climbed this turn and the bonus each hit adds to it, Blooded Edge and Blade
+## Oil still owed to the next hit, a Favour armed, the HP the Green Girdle's and the Compassionate's
+## one-time saves leave the player at (0 once spent, or never held), whether the Unfading's first
+## card is still to come back, the point the Scabbard takes off every blow, and what the Merciful
+## mends for a body down. The planner's copy of a fight (tools/harness_combat) reads these here and
+## no field behind them.
+func snapshot() -> Dictionary:
+	return {
+		"momentum": _momentum, "momentum_per_hit": _momentum_per_hit,
+		"blooded_edge": _blooded_edge_pending, "blade_oil": _blade_oil_pending,
+		"favour": _favour_ward,
+		"girdle": _girdle_hp if _girdle_ward else 0,
+		"clutch": _clutch_heal if not _clutch_used else 0,
+		"unfading": _unfading_pending,
+		"scabbard": _scabbard_guard, "mercy": _mercy_heal,
+	}
+
+
 ## Tell the combat UI where the two escalating per-hit bonuses stand. Called when either can
 ## have moved: the start of a player turn (the sword steps, Momentum resets) and each hit the
 ## player lands (Momentum climbs).
