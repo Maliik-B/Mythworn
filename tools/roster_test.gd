@@ -1399,6 +1399,20 @@ func _test_title_relic_reworks() -> void:
 		ceng.player_stats.current_hp == 23)
 	ceng.free()
 
+	# A fight begun under half: a blow Block takes whole costs no HP and leaves the mend armed, and the
+	# first blow that does cost HP is mended (20 -> 20, then 20 -> 15 -> 23).
+	var hurt := CombatEngine.new()
+	add_child(hurt)
+	hurt.start_combat([], 20, 50, [_dummy_attacker()])
+	hurt.player_stats.block = 30
+	hurt.deal_damage(hurt.player_stats, 10, hurt.enemies[0].stats)
+	var after_block: int = hurt.player_stats.current_hp
+	hurt.player_stats.block = 0
+	hurt.deal_damage(hurt.player_stats, 5, hurt.enemies[0].stats)
+	_check("The Compassionate waits for a blow that costs HP when a fight begins under half (%d, then %d)" % [
+		after_block, hurt.player_stats.current_hp], after_block == 20 and hurt.player_stats.current_hp == 23)
+	hurt.free()
+
 	# Death-save: resolved before the lethal check, an otherwise-killing first blow (HP floors
 	# at 0) leaves the player alive at the heal value (8) rather than dead.
 	var deng := CombatEngine.new()

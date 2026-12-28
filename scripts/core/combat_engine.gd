@@ -1156,11 +1156,13 @@ func _reduce_status(stats: CombatantStats, effect: StatusEffectData) -> void:
 func _on_damage_dealt(target: CombatantStats, amount: int) -> void:
 	if target == player_stats:
 		Events.player_damaged.emit(amount, target.current_hp)
-		# The Compassionate (title): the first blow each combat that drops the player below half
-		# HP triggers a clutch mend. Resolved BEFORE the lethal check, and HP floors at 0, so it
+		# The Compassionate (title): the first blow each combat that costs the player HP and leaves
+		# them below half triggers a clutch mend. A blow Block took whole costs none, so it leaves
+		# the mend armed. Resolved BEFORE the lethal check, and HP floors at 0, so it
 		# also catches an otherwise-killing blow; the player is left standing at _clutch_heal HP.
 		# Healed inline (not via heal_combatant, whose dead-guard would refuse a 0-HP revive).
-		if _clutch_heal > 0 and not _clutch_used and target.current_hp < target.max_hp / 2:
+		if amount > 0 and _clutch_heal > 0 and not _clutch_used \
+				and target.current_hp < target.max_hp / 2:
 			_clutch_used = true
 			var mended := mini(_clutch_heal, player_stats.max_hp - player_stats.current_hp)
 			if mended > 0:
