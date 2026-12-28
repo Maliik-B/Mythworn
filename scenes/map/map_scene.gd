@@ -5,7 +5,7 @@ extends Control
 # Layout
 # 200 (was 130): the 7 grid columns now span ~1410px of the 1920 base width (~73%,
 # centred by _map_x_offset) instead of ~990px (~52%), so the graph fills the board
-# instead of clustering in a narrow centre band with the sides empty (backlog #2).
+# instead of clustering in a narrow centre band with the sides empty.
 # Purely a render-spacing change; grid columns/connections/planarity are untouched,
 # and it stays within the viewport so horizontal scroll (disabled) is never needed.
 const NODE_SPACING_X := 200

@@ -9427,8 +9427,8 @@ func _stream_states() -> Array:
 		RngManager.loot_rng.state, RngManager.deck_rng.state]
 
 
-## Packet 2c: the shop as a stall. The upper shelf lays out three cards or four (the balance block
-## brings the fourth) inside its span, a sale keeps the other wares in their places and fades what
+## The shop as a stall. The upper shelf lays out the three cards a shop offers, and would lay out a
+## fourth, inside its span; a sale keeps the other wares in their places and fades what
 ## the gold left cannot buy, a provision bought lands in the pack on the desk, the removal grid holds
 ## the whole deck, and every greeting is one line with no em dash.
 func _test_shop_stall() -> void:
@@ -9468,7 +9468,7 @@ func _test_shop_stall() -> void:
 		await get_tree().process_frame
 	_check("the keeper idles on his strip", shop._keeper.region.position.x != keeper_start)
 
-	# A fourth offer, as the balance block will roll: laid out on the page, none over another.
+	# A fourth card, which a shop does not roll today: laid out on the page, none over another.
 	var extra: CardData = shop.shop_cards[0].duplicate_card()
 	shop.shop_cards.append(extra)
 	shop.card_prices[extra] = 40
