@@ -25,7 +25,7 @@ A run in the current build is one act of Camelot.
 
 ## Engineering
 
-In plain terms: the same starting number, called a seed, always produces the same map and the same encounters, so a result can be reproduced and two versions of the code can be compared. Every change is checked by more than 700 automated tests. A separate checker catches content that points at something that does not exist. More than a quarter of the code in this repository is this testing and checking code.
+In plain terms: the same starting number, called a seed, always produces the same map and the same encounters, so a result can be reproduced and two versions of the code can be compared. Every change is checked by more than 1,300 automated tests. A separate checker catches content that points at something that does not exist. More than a quarter of the code in this repository is this testing and checking code.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the structure, what each decision cost and what is still rough.
 
@@ -46,15 +46,15 @@ Two commits can only be compared if the same seed gives the same rolls, and Godo
 
 A separate model of the rules, in Python, fell out of step with the game. The harness that replaced it drives the real `CombatEngine` with no screen loaded, so its fights run on the game's own rules.
 
-The harness's player plans each turn on a forward model of the fight, a second and lighter copy of the rules. `--verify` checks that copy against the engine, before each card and before each enemy turn it can predict: about 56,000 comparisons, across 11 fixed loadouts and 1,274 more sampled from whole runs. None of them disagree.
+The harness's player plans each turn on a forward model of the fight, a second and lighter copy of the rules. `--verify` checks that copy against the engine, before each card and before each enemy turn it can predict: about 56,000 comparisons, across 11 fixed loadouts and about 1,300 more sampled from whole runs. None of them disagree.
 
 ### A content linter with mutation tests
 
-Content names other content by id: an event awards a title, a quest names its payoff. A wrong id fails silently. `tools/content_linter` gathers every registry into one dictionary and runs 20 rules over it, each a pure function. Its self-test hands a rule a copy of that dictionary with one bug planted in it, and the run fails if the rule stays quiet. All 20 rules have such a case.
+Content names other content by id: an event awards a title, a quest names its payoff. A wrong id fails silently. `tools/content_linter` gathers every registry into one dictionary and runs 24 rules over it, each a pure function. Its self-test hands a rule a copy of that dictionary with one bug planted in it, and the run fails if the rule stays quiet. All 24 rules have such a case.
 
 ### Behaviour checks on real content
 
-`tools/roster_test` makes more than 700 assertions against the enemies, cards, relics, titles and maps the game itself builds, with no screen loaded.
+`tools/roster_test` makes more than 1,300 assertions against the enemies, cards, relics, titles and maps the game itself builds, with no screen loaded.
 
 ## Design
 

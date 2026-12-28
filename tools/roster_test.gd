@@ -9,12 +9,20 @@ var _fails := 0
 ## The longest any wait below may run on the wall clock. It only stops a hang: every wait ends on the
 ## thing it waits for, so a slow machine takes longer and still passes.
 const WAIT_CAP_MSEC := 10000
+const DocFacts := preload("res://tools/doc_facts.gd")
+const CombatHarness := preload("res://tools/combat_harness.gd")
+
+## How many checks have passed so far, for the last check of the suite, which holds the figure the
+## documents state for it.
+var _passes := 0
 
 
 func _check(label: String, ok: bool) -> void:
 	print(("  PASS " if ok else "  FAIL ") + label)
 	if not ok:
 		_fails += 1
+	else:
+		_passes += 1
 
 
 func _ready() -> void:
@@ -166,8 +174,12 @@ func _ready() -> void:
 	_test_layout_pack_states_are_the_proofs()
 	_test_sampled_walk_repeats()
 	_test_verify_reads_the_end()
+	_test_doc_facts_reading()
+	_test_doc_facts_links()
+	_test_harness_holds_its_figures()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
+	_test_documents_state_the_checks()
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
 	get_tree().quit(_fails)
 
@@ -4608,6 +4620,135 @@ func _test_verify_reads_the_end() -> void:
 	_check("an enemy turn that ends the fight is compared by who it left standing (%s)" % str(found),
 		found == [0, 0, 1, 1, 1] and planner.verify_enemy_turns == 5)
 	eng.free()
+
+
+## The figures the README and the architecture notes state are read and compared by tools/doc_facts.gd.
+## Made-up sentences: a figure as digits, with commas, as a word and as a fraction word, each kind of
+## comparison on either side of its edge, a sentence nothing matches, and one truth stated twice.
+func _test_doc_facts_reading() -> void:
+	var read := [DocFacts.parse_value("1,300"), DocFacts.parse_value("three"), DocFacts.parse_value("Eleven"),
+		DocFacts.parse_value("none"), DocFacts.parse_value("quarter"), DocFacts.parse_value("1,000,000"),
+		DocFacts.parse_value("eleventy")]
+	_check("a figure is read as digits, with commas, as a word, as a fraction word, and not otherwise",
+		read.slice(0, 6) == [1300.0, 3.0, 11.0, 0.0, 0.25, 1000000.0] and is_nan(read[6]))
+	var sentence := "It has more than 40 relics, about 60 cards, 20 enemies and more than a quarter of the code."
+	var forms := [DocFacts.form_before(sentence, sentence.find("40")), DocFacts.form_before(sentence, sentence.find("60")),
+		DocFacts.form_before(sentence, sentence.find("20")), DocFacts.form_before(sentence, sentence.find("quarter"))]
+	_check("the words before a figure give how it is stated (%s)" % str(forms),
+		forms == ["more_than", "about", "exact", "more_than"])
+	_check("'more than' holds while the truth is above it and not at it",
+		DocFacts.compare("more_than", 1300, 1301) and not DocFacts.compare("more_than", 1300, 1300)
+		and not DocFacts.compare("more_than", 1300, 1299) and DocFacts.compare("more_than", 0.25, 0.289)
+		and not DocFacts.compare("more_than", 0.25, 0.25))
+	_check("'about' holds within a tenth of the truth, either way",
+		DocFacts.compare("about", 60, 66) and not DocFacts.compare("about", 60, 67)
+		and DocFacts.compare("about", 60, 55) and not DocFacts.compare("about", 60, 54))
+	_check("anything else holds exactly", DocFacts.compare("exact", 12, 12) and not DocFacts.compare("exact", 12, 13))
+	var rows := [
+		DocFacts.make_row("apples", "made.md", "(\\w+) apples", "apples", DocFacts.LINTER),
+		DocFacts.make_row("pears", "made.md", "more than ([\\d,]+) pears", "pears", DocFacts.LINTER),
+		DocFacts.make_row("plums", "made.md", "about ([\\d,]+) plums", "plums", DocFacts.LINTER),
+		DocFacts.make_row("fruit", "made.md", "fruit: ([^.]+)\\.", "fruit", DocFacts.LINTER, "names"),
+		DocFacts.make_row("melons", "made.md", "(?:about )?[\\d,]+ grapes and ([\\d,]+) melons", "melons", DocFacts.LINTER),
+	]
+	var text := "We hold three apples, more than 1,300 pears and about 60 plums. The fruit: a, b and c. Also about 60 grapes and 20 melons."
+	var truths := {"apples": 3, "pears": 1301, "plums": 64, "fruit": ["a", "b", "c"], "melons": 21}
+	var base := DocFacts.check_rows(rows, {"docs": {"made.md": text}, "truths": truths}, DocFacts.LINTER)
+	_check("sentences that agree with their truths leave nothing (%s)" % str(base), base.is_empty())
+	var cases: Array = [
+		["a figure in words that is wrong", {"apples": 4}, text],
+		["a figure with commas that the truth fell under", {"pears": 1300}, text],
+		["an 'about' figure outside a tenth", {"plums": 67}, text],
+		["a list of names in another order", {"fruit": ["a", "c", "b"]}, text],
+		["a second figure that an 'about' at the start of its sentence covers, outside a tenth", {"melons": 25}, text],
+		["a sentence that was reworded so nothing matches", {}, text.replace("pears", "fruits of that kind")],
+	]
+	for c in cases:
+		var t := truths.duplicate()
+		t.merge(c[1], true)
+		var found := DocFacts.check_rows(rows, {"docs": {"made.md": c[2]}, "truths": t}, DocFacts.LINTER)
+		_check("the check finds %s" % c[0], found.size() == 1)
+	var twice := rows.duplicate()
+	twice.append(DocFacts.make_row("apples again", "other.md", "(\\w+) apples", "apples", DocFacts.LINTER))
+	var both := DocFacts.check_rows(twice, {"docs": {"made.md": text, "other.md": "We hold 4 apples"},
+		"truths": truths}, DocFacts.LINTER)
+	var said := ""
+	for f in both:
+		said += f
+	_check("one truth stated in two places must read the same in both",
+		said.contains("stated in more than one place") and said.contains("made.md says 3") and said.contains("other.md says 4"))
+	var not_mine := DocFacts.check_rows(rows, {"docs": {"made.md": text}, "truths": {}}, DocFacts.ROSTER)
+	_check("a check run for one tool leaves the other tools' rows alone", not_mine.is_empty())
+
+
+## Headings, anchors, links and the folder's own listing, on a made-up document and a made-up folder.
+func _test_doc_facts_links() -> void:
+	var fence := "`".repeat(3)
+	var doc := "# Title\n\n## Run it\n\nSee [x](#run-it), [y](a/b.md#second), ![i](pics/one.png) and [w](https://x.org/a#b).\n\n" \
+		+ fence + "\n# not a heading\n[z](nowhere.md)\n" + fence + "\n\n## Run it\n\n### The planner, and `its` model?\n"
+	var found := DocFacts.anchors(doc)
+	_check("a document's anchors follow GitHub's rule, a repeated heading gets a number, code is no heading (%s)" % str(found),
+		found == ["title", "run-it", "run-it-1", "the-planner-and-its-model"])
+	var made := DocFacts.links("docs/x.md", doc)
+	_check("a link is resolved from its own document's folder, a web address and fenced code are left out (%s)" % str(made),
+		made == [["", "run-it", "#run-it"], ["docs/a/b.md", "second", "a/b.md#second"],
+			["docs/pics/one.png", "", "pics/one.png"]])
+	var up := DocFacts.links("docs/x.md", "[r](../README.md)")
+	_check("a link up a folder is settled", up == [["README.md", "", "../README.md"]])
+	var listing := {
+		"": {"files": ["README.md"], "dirs": ["docs"]},
+		"docs": {"files": ["x.md"], "dirs": ["pics"]},
+		"docs/pics": {"files": ["one.png"], "dirs": []},
+	}
+	_check("a path exists only under its own letters, in every part of it",
+		DocFacts.exists_exactly(listing, "docs/pics/one.png") and DocFacts.exists_exactly(listing, "docs/pics")
+		and not DocFacts.exists_exactly(listing, "docs/pics/One.png") and not DocFacts.exists_exactly(listing, "docs/Pics/one.png")
+		and not DocFacts.exists_exactly(listing, "Docs/pics/one.png") and not DocFacts.exists_exactly(listing, "docs/missing.md")
+		and not DocFacts.exists_exactly(listing, "docs/x.md/more"))
+	var world := {"docs": {"README.md": "[a](docs/x.md) [b](docs/X.md) [c](#nothing) ![d](docs/pics/one.png) [f](docs/gone.md)\n# Real\n[e](#real)",
+		"docs/ARCHITECTURE.md": ""}, "listing": listing}
+	var wrong := DocFacts.check_links(world)
+	var said := " ".join(wrong)
+	_check("a missing file, a file in the wrong case and an anchor with no heading are three findings (%d)" % wrong.size(),
+		wrong.size() == 3 and said.contains("docs/X.md") and said.contains("docs/gone.md") and said.contains("#nothing"))
+
+
+## What the harness holds the documents to: counts that agree with the sentences leave nothing, and a
+## count that does not is a finding, with no fight run. The counts are the documents' own figures,
+## read off their sentences, so a rewording of a figure does not need this check changed.
+func _test_harness_holds_its_figures() -> void:
+	var docs := DocFacts.read_docs()
+	var agree := {}
+	for row in DocFacts.rows():
+		if row["owner"] != DocFacts.HARNESS:
+			continue
+		for hit in DocFacts.find_all(row, docs.get(row["doc"], "")):
+			agree[row["truth"]] = DocFacts.parse_value(hit["raw"])
+	_check("the harness reads a figure for each count it holds the documents to (%s)" % str(agree.keys()),
+		agree.size() == 6)
+	_check("counts that agree with the documents leave no finding",
+		CombatHarness.document_findings(agree, docs).is_empty())
+	var missed := 0
+	for key in agree:
+		var off := agree.duplicate()
+		off[key] = float(agree[key]) * 2.0 + 1.0
+		if not CombatHarness.document_findings(off, docs).is_empty():
+			missed += 1
+	_check("a count that disagrees is a finding, for each of the six (%d)" % missed, missed == 6)
+
+
+## The last check of the suite: how many checks passed, held to the figure the README and the
+## architecture notes state for it. It runs after every other check and counts itself (the PASS line it
+## is about to print is one of the passes), and is not compared once any check has failed, since a run
+## that did not pass everything is not the suite the documents describe.
+func _test_documents_state_the_checks() -> void:
+	if _fails > 0:
+		print("  (the documents' count of checks is not compared: a check failed, so this is not the whole suite)")
+		return
+	var found := DocFacts.check({"docs": DocFacts.read_docs(), "truths": {"checks": _passes + 1}}, DocFacts.ROSTER)
+	for f in found:
+		print("    " + f)
+	_check("the documents' count of checks holds: %d pass, counting this one" % (_passes + 1), found.is_empty())
 
 
 ## One run of the sampled walk: what its planner compared and where the run stood at its end.

@@ -21,6 +21,9 @@ const EVENT_RESOLVER := "res://scripts/core/event_resolver.gd"
 const SPECIAL_EVENTS := "res://scripts/core/special_events.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
 const COMBAT_ENGINE := "res://scripts/core/combat_engine.gd"
+const RNG_MANAGER := "res://scripts/autoloads/rng_manager.gd"
+const COMBAT_SCENE := "res://scenes/combat/combat_scene.gd"
+const DocFacts := preload("res://tools/doc_facts.gd")
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
 ## What the gather must have found, so a gather that found nothing (a renamed function, a moved
@@ -349,6 +352,14 @@ func _gather() -> Dictionary:
 	for en in fights["enemies"]:
 		linted_names.append(en.enemy_name)
 	w["enemy_names"] = linted_names
+	var camelot_names: Array = []
+	var multi_bar := 0
+	for en in fights["camelot"]:
+		camelot_names.append(en.enemy_name)
+		if en.phase_hps.size() > 1:
+			multi_bar += 1
+	w["camelot_enemy_names"] = camelot_names
+	w["camelot_multi_bar"] = multi_bar
 	w["enemy_names_defined"] = _regex_all(pool_text, "_enemy\\(\"([^\"]+)\"", 1)
 	w["encounter_keys"] = fights["encounter_keys"]
 	w["compose_arms"] = _match_arms(pool_text, "static func _compose(", "")
@@ -379,6 +390,9 @@ func _gather() -> Dictionary:
 	w["engine_code"] = engine["code"]
 	w["engine_names_found"] = _engine_names_found(engine, _content_names(w))
 	w["engine_names_listed"] = ENGINE_NAMES.duplicate(true)
+
+	# --- the figures the README and the architecture notes state, and what they are held to ---
+	w["doc_facts"] = _doc_facts_world(w)
 
 	# --- what the registries themselves hold, read apart from the loops above, for the gather proof ---
 	w["registry_sizes"] = {
@@ -511,17 +525,32 @@ func _add_effect_record(where: String, e: AddCardEffect) -> Dictionary:
 ## openers and regular rows, the elites, the bosses), every composition `_compose` holds an arm for
 ## (so a fight built and not yet seated is met too), and every fight an event can start, given as
 ## EventResolver's fight keys. Nothing is drawn, so no random stream moves. Returns
-## "enemies", "encounter_keys" (the table's regular keys) and "unbuilt" (event fight keys this
-## function builds no enemies for).
+## "enemies", "camelot" (the ones of those that Camelot's route table and its event fights field,
+## leaving out Yggdrasil's table, its event fights and the compositions held for its edge),
+## "encounter_keys" (the table's regular keys) and "unbuilt" (event fight keys this function builds no
+## enemies for).
 func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
 	var keys := EnemyPool.table_keys()
 	var groups: Array = []
+	# The groups Camelot fields: what its own route's table names, and the event fights whose follow-up
+	# beat is not one of Yggdrasil's (those carry the realm's name in their id).
+	var camelot_row := EnemyPool.table_for(&"camelot", RealmRoutes.BASE)
+	var camelot_combat: Array = [camelot_row.get("opener", "")]
+	for entry in camelot_row.get("combat", []):
+		camelot_combat.append(entry[0])
+	var fielded: Array = []
 	for key in keys["combat"]:
 		groups.append(EnemyPool._compose(key, 1.0))
+		if camelot_combat.has(key):
+			fielded.append(groups.size() - 1)
 	for key in keys["elites"]:
 		groups.append([EnemyPool._elite(key, 1.0)])
+		if camelot_row.get("elites", []).has(key):
+			fielded.append(groups.size() - 1)
 	for key in keys["bosses"]:
 		groups.append(EnemyPool._boss(key, 1.0))
+		if camelot_row.get("boss", "") == key:
+			fielded.append(groups.size() - 1)
 	for key in _match_arms(pool_text, "static func _compose(", ""):
 		if not keys["combat"].has(key):
 			groups.append(EnemyPool._compose(key, 1.0))
@@ -531,14 +560,23 @@ func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
 		if fight.is_empty():
 			unbuilt.append(key)
 		groups.append(fight)
+		if not String(EventResolver.FIGHT_FOLLOW_UP.get(StringName(key), "")).begins_with("ygg_"):
+			fielded.append(groups.size() - 1)
 	var enemies: Array = []
+	var camelot: Array = []
 	var seen := {}
-	for group in groups:
-		for en in group:
+	for g in groups.size():
+		for en in groups[g]:
 			if not seen.has(en.enemy_name):
 				seen[en.enemy_name] = true
 				enemies.append(en)
-	return {"enemies": enemies, "encounter_keys": keys["combat"], "elite_keys": keys["elites"],
+			if fielded.has(g) and not camelot.has(en):
+				var known := false
+				for c in camelot:
+					known = known or c.enemy_name == en.enemy_name
+				if not known:
+					camelot.append(en)
+	return {"enemies": enemies, "camelot": camelot, "encounter_keys": keys["combat"], "elite_keys": keys["elites"],
 		"boss_keys": keys["bosses"], "unbuilt": unbuilt}
 
 
@@ -802,6 +840,224 @@ func _engine_names_found(engine: Dictionary, names: Dictionary) -> Dictionary:
 	return found
 
 
+## What the README and the architecture notes state and what each figure is held to, as plain data, so
+## a rule reads only this and the self-test can plant a changed number, a reworded sentence, a link
+## to a missing file or a different count of scene files. Every truth is worked out here from the
+## game or the tool that owns it; none is typed in.
+func _doc_facts_world(w: Dictionary) -> Dictionary:
+	var texts: Dictionary = w["texts"]
+	var docs := DocFacts.read_docs()
+	var t := {}
+	# The run's random streams: those the save keeps (one for each `_state` key of RngManager), and
+	# the forks of a stream the switched-off crossing derives for itself (a seed made from a hash).
+	var streams: Array = []
+	for key in RngManager.get_save_state():
+		if String(key).ends_with("_state"):
+			streams.append(String(key).trim_suffix("_state"))
+	t["streams"] = streams.size()
+	t["stream_names"] = streams
+	t["rng_lines"] = _line_count(FileAccess.get_file_as_string(RNG_MANAGER))
+	var forks := 0
+	for path in texts:
+		if path != RNG_MANAGER:
+			forks += String(texts[path]).count(".seed = hash(str(")
+	t["crossing_streams"] = forks
+	# The route proof's seeds, and its configurations: the neutral one and each pledge the
+	# realm-entry scene offers.
+	t["route_seeds"] = int(_script_const("res://tools/realm_route_proof.gd", "SEEDS"))
+	t["pledges"] = VNPool.build_camelot_entry().choices.size()
+	t["route_configs"] = 1 + int(t["pledges"])
+	t["rules"] = _rules().size()
+	# Passion: the damage rule and the reward rule, each read off the function the game calls.
+	var zone := _zone_figures()
+	t["zone_lean"] = zone["lean"]
+	t["zone_extreme"] = zone["extreme"]
+	var split := _split_figures()
+	t["split_extreme"] = split["extreme"]
+	t["split_lean"] = split["lean"]
+	t["split_steady"] = split["steady"]
+	t["split_total"] = split["total"]
+	var tier_names: Array = []
+	for key in PassionState.Tier:
+		tier_names.append(String(key).capitalize())
+	t["tiers"] = tier_names.size()
+	t["tier_names"] = tier_names
+	t["energy"] = CombatEngine.MAX_ENERGY
+	t["hand"] = CombatEngine.HAND_SIZE
+	# The content: every card a run can hold (the deck index, the companions' decks, the sword's card),
+	# every relic of every pool, the enemies Camelot fields, and the registries' own sizes.
+	var cards := {}
+	for n in CardPool.build_card_index(CharacterPool.build_emo_hybrid()):
+		cards[n] = true
+	for id in PetPool.all_ids():
+		for c in PetPool.build_cards(id):
+			cards[c.card_name] = true
+	cards[CardPool.build_excalibur_card().card_name] = true
+	t["cards"] = cards.size()
+	t["relics"] = w["relics"].size()
+	t["enemies"] = w["camelot_enemy_names"].size()
+	t["titles"] = w["titles"].size()
+	t["consumables"] = w["consumables"].size()
+	t["companions"] = w["pets"].size()
+	t["events"] = EventPool._build_pool().size()
+	t["title_slots"] = RunManager.TITLE_SLOT_COUNT
+	# Engineering: the share of the code that is the tools, the combat scene's length, the planner's
+	# budget, the hunt's lines, the bars and the signals nothing listens to, the known findings.
+	t["tools_share"] = float(_gd_lines("res://tools")) / float(_gd_lines("res://"))
+	t["combat_scene_lines"] = _line_count(texts.get(COMBAT_SCENE, "")) if _longest_screen(texts) == COMBAT_SCENE else -1
+	t["plans"] = HarnessCombat.PLAN_NODE_BUDGET
+	t["hunt_hp"] = int(_script_const("res://tools/gamebreak_hunt.gd", "WALL_HP"))
+	t["hunt_cards"] = int(_script_const("res://tools/gamebreak_hunt.gd", "LOOP_CARDS"))
+	t["hunt_energy"] = int(_script_const("res://tools/gamebreak_hunt.gd", "ENERGY_HOARD"))
+	t["multi_bar"] = w["camelot_multi_bar"]
+	t["signals_unheard"] = _signals_unheard(texts)
+	t["known_findings"] = KNOWN.size()
+	var autoloads: Array = []
+	for prop in ProjectSettings.get_property_list():
+		var key := String(prop["name"])
+		if key.begins_with("autoload/") \
+				and String(ProjectSettings.get_setting(key)).trim_prefix("*").begins_with("res://scripts/autoloads/"):
+			autoloads.append(key.trim_prefix("autoload/"))
+	var listing := {}
+	for dir in DocFacts.link_dirs(docs):
+		listing[dir] = {"files": Array(DirAccess.get_files_at("res://" + dir)),
+			"dirs": Array(DirAccess.get_directories_at("res://" + dir))}
+	return {"docs": docs, "truths": t, "scene_nodes": _scene_nodes(), "autoloads": autoloads, "listing": listing}
+
+
+## A constant of a script that is loaded when it is asked for, not at parse time (a tool that names
+## this linter would otherwise name it back); -1 when the script has no such constant.
+static func _script_const(path: String, const_name: String):
+	var script: Script = load(path)
+	return script.get_script_constant_map().get(const_name, -1)
+
+
+## How many lines a file has: its line breaks, and one more when the last line has no break after it.
+static func _line_count(text: String) -> int:
+	var n := text.count("\n")
+	return n + (0 if text == "" or text.ends_with("\n") else 1)
+
+
+## The longest script under scenes/, since the notes call the combat screen's the largest as well as
+## giving its length: when another passes it, its length is not the figure the sentence means.
+static func _longest_screen(texts: Dictionary) -> String:
+	var longest := ""
+	var most := 0
+	for path in texts:
+		if String(path).begins_with("res://scenes/") and _line_count(texts[path]) > most:
+			most = _line_count(texts[path])
+			longest = path
+	return longest
+
+
+## The lines of every .gd file under a folder, folders that start with a dot left out.
+static func _gd_lines(dir: String) -> int:
+	var total := 0
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".gd"):
+			total += _line_count(FileAccess.get_file_as_string(dir.path_join(f)))
+	for d in DirAccess.get_directories_at(dir):
+		if not d.begins_with("."):
+			total += _gd_lines(dir.path_join(d))
+	return total
+
+
+## Each scene file under scenes/ and how many nodes it holds.
+static func _scene_nodes() -> Dictionary:
+	var out := {}
+	_scene_nodes_in("res://scenes", out)
+	return out
+
+
+static func _scene_nodes_in(dir: String, out: Dictionary) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".tscn"):
+			var text := FileAccess.get_file_as_string(dir.path_join(f)).replace("\r\n", "\n")
+			out[dir.path_join(f)] = text.count("\n[node ") + (1 if text.begins_with("[node ") else 0)
+	for d in DirAccess.get_directories_at(dir):
+		_scene_nodes_in(dir.path_join(d), out)
+
+
+## The damage rule as the game applies it: the percent an attack gains from the self you lean into and
+## loses from the other self, at a leaning tier and at an extreme, read off CombatEngine.zone_multiplier
+## with Passion put at each tier. -1 for a pair that is not one number (the loss is not the gain).
+func _zone_figures() -> Dictionary:
+	var passion: PassionState = RunManager.passion
+	var was := passion.current_value
+	var seen := {"lean": [], "extreme": []}
+	var primary := CardData.PersonalityType.PRIMARY
+	var secondary := CardData.PersonalityType.SECONDARY
+	for spec in [["lean", 30], ["lean", -30], ["extreme", 55], ["extreme", -55]]:
+		passion.current_value = spec[1]
+		var favoured := primary if spec[1] > 0 else secondary
+		var other := secondary if spec[1] > 0 else primary
+		seen[spec[0]].append(roundi((CombatEngine.zone_multiplier(favoured) - 1.0) * 100.0))
+		seen[spec[0]].append(roundi((1.0 - CombatEngine.zone_multiplier(other)) * 100.0))
+	passion.current_value = was
+	var out := {}
+	for k in seen:
+		var agree := true
+		for v in seen[k]:
+			agree = agree and v == seen[k][0]
+		out[k] = seen[k][0] if agree else -1
+	return out
+
+
+## The reward rule as the game applies it: how many of the offered cards come from the self the keeper
+## leans into at an extreme, at a leaning tier and at Steady, and how many are offered in all, read off
+## CardPool._get_tier_split for each tier. -1 where the two poles disagree or the offers differ in size.
+func _split_figures() -> Dictionary:
+	var by_tier := {}
+	for tier in PassionState.Tier.values():
+		var s: Array = CardPool._get_tier_split(tier)
+		by_tier[tier] = [maxi(s[0], s[1]), s[0] + s[1] + s[2]]
+	var T = PassionState.Tier
+	var out := {"extreme": by_tier[T.BLAZING][0], "lean": by_tier[T.INSPIRED][0],
+		"steady": by_tier[T.STEADY][0], "total": by_tier[T.STEADY][1]}
+	if by_tier[T.HOLLOW][0] != out["extreme"]:
+		out["extreme"] = -1
+	if by_tier[T.WAVERING][0] != out["lean"]:
+		out["lean"] = -1
+	for tier in by_tier:
+		if by_tier[tier][1] != out["total"]:
+			out["total"] = -1
+	return out
+
+
+## The share of the declared signals that are emitted and heard by nothing: a signal is heard when a
+## script under scripts/ or scenes/ names it as anything but an emit, a disconnect or a test of
+## whether it is connected (a connect, alone or in a list, or an await). A name in a comment or a
+## string is nobody listening.
+static func _signals_unheard(texts: Dictionary) -> float:
+	var events_path := "res://scripts/autoloads/events.gd"
+	var declared := _regex_all(texts.get(events_path, ""), "(?m)^signal (\\w+)", 1)
+	if declared.is_empty():
+		return -1.0
+	var emitted := {}
+	var heard := {}
+	var re := RegEx.new()
+	re.compile("Events\\.(\\w+)(?:\\.(\\w+))?")
+	for path in texts:
+		if path == events_path:
+			continue
+		if not String(texts[path]).contains("Events."):
+			continue
+		for m in re.search_all(_strip_source(texts[path])["code"]):
+			var sig := m.get_string(1)
+			var member := m.get_string(2)
+			if not declared.has(sig):
+				continue
+			if member == "emit":
+				emitted[sig] = true
+			elif member != "disconnect" and member != "is_connected":
+				heard[sig] = true
+	var unheard := 0
+	for sig in declared:
+		if emitted.has(sig) and not heard.has(sig):
+			unheard += 1
+	return float(unheard) / float(declared.size())
+
+
 func _authored_strings(events: Array, relics: Array, cons: Dictionary, pets: Dictionary) -> Array:
 	var out: Array = []  # [where, text]
 	for e in events:
@@ -837,31 +1093,41 @@ func _authored_strings(events: Array, relics: Array, cons: Dictionary, pets: Dic
 # RULES (pure functions of the world)
 # ============================================================
 
+## Every rule, by the name it prints under and the function that finds its findings, in the order they
+## run. The count of rules the documents state is this list's size.
+func _rules() -> Array:
+	return [
+		["titles are awarded by some code path", _rule_titles_awarded],
+		["every title id an event names exists", _rule_title_ids_exist],
+		["every relic id an event names exists", _rule_event_relics_exist],
+		["quest-only relics have a grant", _rule_quest_relics_granted],
+		["liaison relic pools are reachable", _rule_liaison_pools],
+		["wakes_into and woken_from name each other", _rule_wake_links],
+		["every dormant relic can be woken at every record site", _rule_wake_sites],
+		["event choices name cards, curses, consumables, pets that exist", _rule_choice_ids],
+		["event choices name combats, boons, quests, gates that exist", _rule_choice_keys],
+		["every pool event is rollable", _rule_pool_events_rollable],
+		["every special event is reachable", _rule_special_reachable],
+		["special event references name a real event", _rule_special_refs_resolve],
+		["seated map nodes name a real event and stay in place", _rule_map_seating],
+		["every map node kind has a name, glyph and colour for the legend", _rule_node_looks],
+		["consumables resolve and have a grant site", _rule_consumables],
+		["quest ids have a payoff", _rule_quests],
+		["pets resolve, have a deck of tricks and a grant site", _rule_pets],
+		["memory cards have a source and card ids resolve", _rule_cards],
+		["card names are unique across the pools that share a name space", _rule_card_names],
+		["authored text has no em dash", _rule_em_dash],
+		["the linter meets every enemy the pool defines and the game can field", _rule_enemies_met],
+		["the content the combat engine names is on the list", _rule_engine_names],
+		["the figures the README and the architecture notes state hold to the code", _rule_doc_figures],
+		["the gather found the game's content", _rule_gather_proof],
+	]
+
+
 func _run_rules(w: Dictionary) -> Dictionary:
 	var out := {}
-	out["titles are awarded by some code path"] = _rule_titles_awarded(w)
-	out["every title id an event names exists"] = _rule_title_ids_exist(w)
-	out["every relic id an event names exists"] = _rule_event_relics_exist(w)
-	out["quest-only relics have a grant"] = _rule_quest_relics_granted(w)
-	out["liaison relic pools are reachable"] = _rule_liaison_pools(w)
-	out["wakes_into and woken_from name each other"] = _rule_wake_links(w)
-	out["every dormant relic can be woken at every record site"] = _rule_wake_sites(w)
-	out["event choices name cards, curses, consumables, pets that exist"] = _rule_choice_ids(w)
-	out["event choices name combats, boons, quests, gates that exist"] = _rule_choice_keys(w)
-	out["every pool event is rollable"] = _rule_pool_events_rollable(w)
-	out["every special event is reachable"] = _rule_special_reachable(w)
-	out["special event references name a real event"] = _rule_special_refs_resolve(w)
-	out["seated map nodes name a real event and stay in place"] = _rule_map_seating(w)
-	out["every map node kind has a name, glyph and colour for the legend"] = _rule_node_looks(w)
-	out["consumables resolve and have a grant site"] = _rule_consumables(w)
-	out["quest ids have a payoff"] = _rule_quests(w)
-	out["pets resolve, have a deck of tricks and a grant site"] = _rule_pets(w)
-	out["memory cards have a source and card ids resolve"] = _rule_cards(w)
-	out["card names are unique across the pools that share a name space"] = _rule_card_names(w)
-	out["authored text has no em dash"] = _rule_em_dash(w)
-	out["the linter meets every enemy the pool defines and the game can field"] = _rule_enemies_met(w)
-	out["the content the combat engine names is on the list"] = _rule_engine_names(w)
-	out["the gather found the game's content"] = _rule_gather_proof(w)
+	for rule in _rules():
+		out[rule[0]] = rule[1].call(w)
 	return out
 
 
@@ -885,6 +1151,15 @@ func _rule_engine_names(w: Dictionary) -> Array:
 			held = String(w["engine_code"]).contains(marker)
 		if not held:
 			out.append("the list says the combat engine names '%s' (by '%s') and the engine no longer holds it" % [name, marker])
+	return out
+
+
+## The figures the README and the architecture notes state, held to the code they describe (the rows
+## are in tools/doc_facts.gd, the truths are worked out in the gather), and the links, images and
+## anchors of both documents.
+func _rule_doc_figures(w: Dictionary) -> Array:
+	var out: Array = []
+	out.append_array(DocFacts.check(w["doc_facts"], DocFacts.LINTER))
 	return out
 
 
@@ -1323,6 +1598,8 @@ func _gather_summary(w: Dictionary) -> Array:
 	out.append("maps generated: %d (the survey's seated nodes: %d kinds)" % [
 		w["maps"].get("count", 0), w["maps"].get("seated_ids", []).size()])
 	out.append("registry sizes: %s" % str(w["registry_sizes"]))
+	out.append("figures in the README and the architecture notes that no row holds: %d (information; %d others are listed as not worth holding)" % [
+		DocFacts.untracked_digits(w["doc_facts"]).size(), DocFacts.NOT_HELD.size()])
 	return out
 
 
@@ -1418,6 +1695,24 @@ func _self_test(w: Dictionary) -> void:
 			x["engine_names_listed"]["A Relic The Engine Dropped"] = ["A Relic The Engine Dropped", "relic: seeded"]],
 		["the content the combat engine names is on the list", func(x):
 			x["engine_names_listed"]["Excalibur"][0] = "has_a_sword_nobody_wrote"],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "README.md", "For 40 seeds", "For 41 seeds")],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "README.md", "three realm configurations", "four realm configurations")],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "docs/ARCHITECTURE.md", "More than 1,300 checks", "More than 1,200 checks")],
+		[DOC_RULE, func(x):
+			x["doc_facts"]["truths"]["relics"] = 40],
+		[DOC_RULE, func(x):
+			x["doc_facts"]["truths"]["cards"] = 100],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "README.md", "automated tests", "tests of their own")],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "README.md", "## Design", "[a](screenshots/nope.png)\n\n## Design")],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "README.md", "## Design", "[a](screenshots/Turn.gif)\n\n## Design")],
+		[DOC_RULE, func(x):
+			_plant_doc(x, "README.md", "## Design", "[a](#no-such-heading)\n\n## Design")],
 	]
 	for case in cases:
 		var rule: String = case[0]
@@ -1435,6 +1730,7 @@ func _self_test(w: Dictionary) -> void:
 			_self_fails += 1
 	_self_test_scans()
 	_self_test_engine_scan()
+	_self_test_doc_screens(w)
 	_self_test_gather(w)
 
 
@@ -1558,6 +1854,48 @@ func _self_test_engine_scan() -> void:
 		print("  %s the engine scan reads: %s" % ["PASS" if ok else "FAIL", c[0]])
 		if not ok:
 			_self_fails += 1
+
+
+const DOC_RULE := "the figures the README and the architecture notes state hold to the code"
+
+
+## Puts a different text in a document of a world copy.
+static func _plant_doc(x: Dictionary, doc: String, from: String, to: String) -> void:
+	x["doc_facts"]["docs"][doc] = String(x["doc_facts"]["docs"][doc]).replace(from, to)
+
+
+## The screens' figures read the scene files and the sentence, never a number of their own: a world of
+## sixteen scene files of which five hold one node and the sentence changed to say so has nothing
+## wrong in it, and the same world with the sentence left saying another number has.
+func _self_test_doc_screens(w: Dictionary) -> void:
+	var sentence := _compile_once("In (\\w+) of the (\\w+) screens the layout")
+	var others := _compile_once("as the other (\\w+) do")
+	var cases: Array = [["a sentence that matches the files", "In 5 of the 16 screens the layout", "as the other eleven do", 0],
+		["a sentence that does not", "In 8 of the 16 screens the layout", "as the other eight do", 3]]
+	for c in cases:
+		var x := _deep(w)
+		var nodes := {}
+		for i in 16:
+			nodes["res://scenes/planted/screen_%d.tscn" % i] = 1 if i < 5 else 4
+		x["doc_facts"]["scene_nodes"] = nodes
+		var text: String = x["doc_facts"]["docs"]["docs/ARCHITECTURE.md"]
+		text = sentence.sub(text, c[1])
+		text = others.sub(text, c[2])
+		x["doc_facts"]["docs"]["docs/ARCHITECTURE.md"] = text
+		var wrong := 0
+		for f in DocFacts.check(x["doc_facts"], DocFacts.LINTER):
+			if f.contains("architecture screens"):
+				wrong += 1
+		var ok: bool = (wrong == 0) if c[3] == 0 else (wrong > 0)
+		print("  %s the screens' figures are read from the scene files: %s (%d wrong)" % ["PASS" if ok else "FAIL", c[0], wrong])
+		if not ok:
+			_self_fails += 1
+
+
+static func _compile_once(pattern: String) -> RegEx:
+	var re := RegEx.new()
+	re.compile(pattern)
+	return re
 
 
 func _blank_choice(over: Dictionary) -> Dictionary:

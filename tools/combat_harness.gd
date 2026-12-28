@@ -31,6 +31,7 @@ const SAMPLE_PLAYERS := ["water", "physical", "random"]
 const SAMPLE_PLEDGES := ["neutral", "court", "folk"]
 ## The content linter's static event-fight map, for the enemies a registry check lists.
 const ContentLinter := preload("res://tools/content_linter.gd")
+const DocFacts := preload("res://tools/doc_facts.gd")
 
 ## Mismatches --verify reports and records here, in the content linter's shape. Key = "<card>:
 ## <field>" as printed, value = why it stands. They print and do not fail the run; a new one fails
@@ -160,10 +161,29 @@ func _run_verify() -> void:
 			stale += 1
 	_print_skips()
 	_print_holes()
+	# The figures the documents state about this run are held to it, but only when it is the whole run
+	# at its own size: both sets, the sampled runs the checked-in list holds and the fixed set's trials.
+	var wrong := 0
+	if _verify_part == "" and _sample_runs == SAMPLE_RUNS and _trials >= 25:
+		var cards: int = fixed_stats["cards"] + sampled_stats["cards"]
+		var turns: int = fixed_stats["turns"] + sampled_stats["turns"]
+		var findings := document_findings({"verify_cards": cards, "verify_turns": turns,
+			"verify_sum": cards + turns, "loadouts": _fixed_loadouts, "fights": _fixed_fights,
+			"sampled_fights": sampled_stats["fights"]}, DocFacts.read_docs())
+		for f in findings:
+			print("  FAIL %s" % f)
+		wrong = findings.size()
+		print("\n  the figures the documents state about this run: %s" % (
+			"all hold" if wrong == 0 else "%d wrong" % wrong))
+	else:
+		print("\n  the figures the documents state about this run are held only to a whole run at its own size")
 	var verdict := "%d new, %d stale" % [fresh, stale] if fresh + stale > 0 \
 		else "%d known" % KNOWN_MISMATCHES.size()
+	if wrong > 0:
+		verdict = "%d new, %d stale, %d %s the documents get wrong" % [fresh, stale, wrong,
+			"figure" if wrong == 1 else "figures"]
 	print("\n  %s\n\n== verify done: %s ==\n" % [_cbt.memory_summary(), verdict])
-	get_tree().quit(1 if fresh + stale > 0 else 0)
+	get_tree().quit(1 if fresh + stale + wrong > 0 else 0)
 
 
 ## The counts and mismatches of the set just played, taken off the planner so the next set starts at
@@ -181,6 +201,18 @@ func _take_verify_stats() -> Dictionary:
 var _taken_cards := 0
 var _taken_turns := 0
 var _taken_fights := 0
+var _fixed_loadouts := 0  # how many loadouts and fights the fixed set held, as it built them
+var _fixed_fights := 0
+
+
+## The figures the README and the architecture notes state about this verification, held to the counts
+## it made: the cards and the enemy turns compared, their sum, the fixed set's loadouts and fights, and
+## the fights sampled from whole runs. `counts` holds "verify_cards", "verify_turns", "verify_sum",
+## "loadouts", "fights" and "sampled_fights"; `docs` is the documents' text by path. Each finding is
+## one wrong figure. Static and fight-free, so a check can hand it counts that agree and counts that do
+## not.
+static func document_findings(counts: Dictionary, docs: Dictionary) -> Array[String]:
+	return DocFacts.check({"docs": docs, "truths": counts}, DocFacts.HARNESS)
 
 
 ## The fixed set: eleven loadouts against five fights, 25 trials each.
@@ -205,6 +237,8 @@ func _run_verify_fixed() -> void:
 		["Caedmon realistic", _boss_deck(), ["caedmon"], 50, true],
 		["Wasting Knight + Shade", _mid_deck(), ["rotting", "shade"], 0, false],
 	]
+	_fixed_loadouts = loadouts.size()
+	_fixed_fights = fights.size()
 	var saved_trials := _trials
 	_trials = mini(_trials, 25)
 	_cbt.verify_where = ""
