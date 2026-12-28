@@ -156,7 +156,7 @@ There is no CI yet. The checks are scenes in `tools/` that run headless, and the
 | `roster_test` | Assertions against the real enemies, cards, relics, titles and maps: when a move is legal, the bosses' phases, Passion's rules, each relic and title, what the map guarantees across seeds. | More than 900 checks, all passing. |
 | `content_linter` | 20 rules over the registries and the references between them. Each rule is a pure function, and a self-test hands it a copy of the data with one bug planted in it. | Clean, with two known findings listed in the tool: two cards that nothing grants yet. |
 | `combat_harness` | Single fights on the real engine with a planning player. | Its forward model agrees with the engine on every comparison it makes ([below](#the-planner-and-its-forward-model)). |
-| `run_harness` | Whole runs: an act's map from the game's own generator, walked along a seeded route, with real encounters, the real engine and real card drafts. Paired sweeps measure what a companion, a relic or a title adds on the same seeds. | Its fights are the game's. Its events are not ([What is rough](#what-is-rough)). |
+| `run_harness` | Whole runs: an act's map from the game's own generator, walked along a seeded route, with real encounters, the real engine and real card drafts. Paired sweeps measure what a companion, a relic or a title adds on the same seeds. | Its fights, events, shops and rewards are the game's. Its choices are one simple player's, who commits to Water. |
 | `gamebreak_hunt` | A search for degenerate builds. It hill-climbs from random starts over cards, relics, titles, held items and companions, and scores each build on its damage to a dummy with 1,000,000 HP. | It flags a turn that outdamages the boss's first bar, plays more than 25 cards or ends with more than 12 energy. |
 | `realm_route_proof` | Same-seed output to diff between two commits: each map, and the encounters and events along a route through it, for 40 seeds under three realm configurations. It plays no fight and takes no reward, so it does not exercise the deck or loot streams. | It reads the two pledges from the realm-entry scene, so a change to a pledge's numbers moves its output. |
 | `crossing_walk` | A walk through the real scenes from one realm's map to another's and back. | The crossing it tests is switched off in the game. |
@@ -172,10 +172,9 @@ The engine emits global signals and reads global run state, so it is not somethi
 On the current build that is 25,633 cards and 7,061 enemy turns across 11 loadouts and 5 fights, with no mismatches. The tool keeps a list of known ones, empty at present: a run exits 0 only when every mismatch is on the list, and a new mismatch, or a listed one that stops occurring, exits 1.
 ## What is rough
 
-Three of these are structural.
+Two of these are structural.
 
 - **In 11 of the 16 screens the layout is built in code.** Each of those `.tscn` files is a root node and a script, and the script constructs the interface when the scene loads, where Godot's own way is to lay it out in the scene file, as the other five do. The price is long screen scripts and no layout work in the editor. `scenes/combat/combat_scene.gd` is the largest at about 3,300 lines.
-- **The run harness resolves events itself.** It applies an event's choice in its own code, a second implementation beside the game's, and the two have drifted. A wager draws from a different stream than it does in the game, shop stock is drawn in a different order, a story beat pinned to a visit is skipped, and arming a quest is not modelled.
 - **The engine knows some content by name.** A relic or title whose effect does not fit the generic triggers is handled inside `CombatEngine`, as are Camelot's own scoring and one event's boon, so each adds a field and a branch there.
 
 One is a gap in behaviour.

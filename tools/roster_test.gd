@@ -136,6 +136,9 @@ func _ready() -> void:
 	_test_reward_offers()
 	_test_room_numbers()
 	_test_harness_route()
+	_test_harness_pages()
+	_test_harness_rest_and_deck()
+	await _test_harness_shop()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -8969,6 +8972,237 @@ func _test_harness_route() -> void:
 		gifts[expect] = true
 	_check("a run opens with the one gift the character select's coin would give, and the pledge taken",
 		opens and gifts.size() == 2)
+
+
+## The run harness's pages, shops and quests are the game's rules and the keeper's choices. A page is
+## played in the order the event screen plays it: a wager rolls on the loot stream and moves the purse
+## as the choice does when the game takes it; a choice that offers a card and a removal takes the offer
+## and nothing else; the next beat is played when no offer or removal comes first; a choice behind a
+## gate the run lacks is never taken; a plea is accepted and arms its quest. A stall is asked of the
+## rules, and the keeper's greeting costs the one loot draw it costs on the screen.
+func _test_harness_pages() -> void:
+	print("-- The run harness's pages, shops and quests --")
+	var script: GDScript = load("res://tools/run_harness.gd")
+	var harness: Node = script.new()
+	var wager_alike := true
+	var seen_win := false
+	var seen_loss := false
+	for loot_seed in range(1, 9):
+		var after: Array = []
+		for by_harness in [true, false]:
+			RunManager.start_run(CharacterPool.build_emo_hybrid(), 5150)
+			RunManager.gold = 100
+			RngManager.loot_rng.seed = loot_seed
+			var wager := EventData.EventChoice.new()
+			wager.text = "Stake it."
+			wager.gamble_win_gold = 40
+			wager.gamble_lose_gold = -25
+			wager.gamble_chance = 0.5
+			var event_state: int = RngManager.event_rng.state
+			if by_harness:
+				var page := EventData.new()
+				page.choices.append(wager)
+				harness._play_page(page, false, "t")
+			else:
+				EventResolver.roll_choice(wager)
+				EventResolver.apply_effects(wager)
+			after.append([RunManager.gold, RngManager.loot_rng.state, RngManager.event_rng.state == event_state,
+				RunManager.run_stats.get("gold_earned", -1)])
+		wager_alike = wager_alike and after[0] == after[1] and after[0][2]
+		seen_win = seen_win or after[0][0] == 140
+		seen_loss = seen_loss or after[0][0] == 75
+	_check("a wager on a page rolls on the loot stream and moves the purse and the gold earned as the game's own choice does",
+		wager_alike and seen_win and seen_loss)
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5151)
+	var deck_before: int = RunManager.current_deck.size()
+	var both := EventData.EventChoice.new()
+	both.card_reward = true
+	both.remove_card = true
+	var page := EventData.new()
+	page.choices.append(both)
+	harness._play_page(page, false, "t")
+	_check("a choice with a card offer and a removal takes the offer and the removal waits: one follow-up",
+		RunManager.current_deck.size() == deck_before + 1)
+	var strip := EventData.EventChoice.new()
+	strip.remove_card = true
+	strip.next_event_id = &"campfire_victory"
+	page = EventData.new()
+	page.choices.append(strip)
+	var gold_before: int = RunManager.gold
+	harness._play_page(page, false, "t")
+	_check("a removal comes before the next beat, which is not played when a removal came first",
+		RunManager.current_deck.size() == deck_before and RunManager.gold == gold_before)
+	var onward := EventData.EventChoice.new()
+	onward.next_event_id = &"campfire_victory"
+	page = EventData.new()
+	page.choices.append(onward)
+	harness._play_page(page, false, "t")
+	_check("with no offer or removal the next beat of the page is played to its end",
+		RunManager.gold == gold_before + 55 and RunManager.has_relic("Barrow-Warden's Mail"))
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5152)
+	var needs_favor := EventData.EventChoice.new()
+	needs_favor.requires_favor = &"folk"
+	needs_favor.gold_change = 500
+	var plain := EventData.EventChoice.new()
+	plain.gold_change = 1
+	page = EventData.new()
+	page.choices.assign([needs_favor, plain])
+	var purse: int = RunManager.gold
+	harness._play_page(page, false, "t")
+	_check("a choice behind a favor the run has not won is never taken, however well it pays",
+		RunManager.gold == purse + 1)
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5153)
+	var survived: bool = harness._play_page(SpecialEvents.build(&"raider_plea"), false, "t")
+	_check("the plea is accepted, which arms its questline and puts the village's cup in the pack",
+		survived and RunManager.is_quest_active(&"raiders")
+		and RunManager.has_consumable(&"poisoned_chalice"))
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5154)
+	var fatal := EventData.EventChoice.new()
+	fatal.hp_change = -(RunManager.current_hp + 5)
+	fatal.gold_change = 50
+	page = EventData.new()
+	page.choices.assign([fatal])
+	_check("a keeper left with no HP by the only choice has died there",
+		not harness._play_page(page, false, "t") and RunManager.current_hp <= 0)
+
+	# A full pack: the new thing is left behind, unless it is one the keeper uses and a standing item can go.
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5155)
+	var salve := ConsumablePool.get_consumable(&"traveller_salve")
+	var writ := ConsumablePool.get_consumable(&"writ")
+	var loaf := ConsumablePool.get_consumable(&"loaf")
+	RunManager.consumables.assign([salve, salve])
+	harness._take_item(salve)
+	_check("a full pack of things the keeper uses leaves what a page hands over behind",
+		RunManager.consumables.size() == 2 and RunManager.consumables[0] == salve and RunManager.consumables[1] == salve)
+	RunManager.consumables.assign([salve, writ])
+	harness._take_item(loaf)
+	_check("a full pack leaves a standing item a page hands over behind too: it is not one the keeper uses",
+		RunManager.consumables.size() == 2 and RunManager.consumables[1] == writ)
+	harness._take_item(salve)
+	_check("a standing item is thrown away, and only then, for an item the keeper uses",
+		RunManager.consumables.size() == 2 and RunManager.consumables[0] == salve
+		and RunManager.consumables[1] == salve)
+	RunManager.consumables.clear()
+	harness._take_item(writ)
+	harness._take_item(loaf)
+	_check("a page's item goes in the pack whatever its kind while there is room",
+		RunManager.consumables.size() == 2 and RunManager.consumables[0] == writ)
+	harness.free()
+	_reset_consumable_state()
+
+
+## A rest in the harness gives what the rest screen gives: one of its two choices, or both when The
+## People's Champion was worn on the way in, and not when the rest itself put it on. And a fight in the
+## harness is fought with the run's own cards, so a memory that forgets as it is played has forgotten by
+## the next fight.
+func _test_harness_rest_and_deck() -> void:
+	print("-- The run harness's rest and its deck --")
+	var harness: Node = load("res://tools/run_harness.gd").new()
+	var seen: Array = []
+	for case in ["none", "worn", "earned"]:
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), 5156)
+		if case != "none":
+			RunManager.award_title(&"peoples_champion")
+		if case == "earned":
+			RunManager.equip_title(0, &"")
+			RunManager.equip_title(1, &"")
+		RunManager.current_hp = 20
+		harness._rest_action()
+		var upgraded := RunManager.current_deck.filter(func(c: CardData) -> bool: return c.upgraded).size()
+		seen.append([RunManager.current_hp - 20, upgraded])
+	var heal := RoomRules.rest_heal_ask()
+	_check("a wounded keeper's rest in the harness heals and upgrades nothing", seen[0] == [heal, 0])
+	_check("with The People's Champion worn on the way in it does both", seen[1] == [heal, 1])
+	_check("and one, when the rest is where the title is put on", seen[2] == [heal, 0])
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5157)
+	RunManager.current_deck.clear()
+	RunManager.add_card_to_deck(CardPool.get_memory_card(&"name_i_gave_myself"))
+	for i in 4:
+		RunManager.add_card_to_deck(CharacterPool.emo_starting_deck()[0])
+	var memory: DrawEffect = RunManager.current_deck[0].effects[0]
+	var fresh := memory.value
+	var foes: Array[EnemyData] = [EnemyPool.corrupted_knight()]
+	harness._run_combat(foes)
+	_check("The Name I Gave Myself has forgotten on the run's own deck after a fight in the harness (%d to %d)" % [
+		fresh, memory.value], fresh == 4 and memory.value < fresh)
+	harness.free()
+	_reset_consumable_state()
+
+
+## The harness's stall is the rules' stock, and the keeper's greeting costs the one loot draw the shop
+## screen's costs, so what the loot stream gives after a shop is what the game gives. The same loot
+## seed on the real screen and on the harness gives the same wares, the same prices and the same
+## stream, under each pledge and with a discount title worn.
+func _test_harness_shop() -> void:
+	print("-- The run harness's shop --")
+	var script: GDScript = load("res://tools/run_harness.gd")
+	var shop_script: GDScript = load("res://scenes/shop/shop_scene.gd")
+	var greetings: int = shop_script.SHOPKEEPER_GREETINGS.size()
+	var same := true
+	var same_stream := true
+	var one_draw := true
+	for pledge in ["neutral", "court", "folk"]:
+		for worn in [false, true]:
+			var screen_view: Array = []
+			var harness_view: Array = []
+			for on_screen in [true, false]:
+				RunManager.start_run(CharacterPool.build_emo_hybrid(), 70708)
+				RunManager.apply_realm_config(script.pledge_config(pledge))
+				if worn:
+					RunManager.award_title(&"king_of_camelot")
+				RngManager.loot_rng.seed = 6060
+				var wares: Array = []
+				if on_screen:
+					var shop: Control = shop_script.new()
+					add_child(shop)
+					await get_tree().process_frame
+					for card in shop.shop_cards:
+						wares.append("%s %d" % [card.card_name, shop.card_prices[card]])
+					for relic in shop.shop_relics:
+						wares.append("%s %d" % [relic.relic_name, shop.relic_prices[relic]])
+					for item in shop.shop_consumables:
+						wares.append("%s %d" % [item.id, shop.consumable_prices[item]])
+					shop.free()
+				else:
+					var stock: ShopStock.Stock = script.visit_shop()
+					for card in stock.cards:
+						wares.append("%s %d" % [card.card_name, stock.card_prices[card]])
+					for relic in stock.relics:
+						wares.append("%s %d" % [relic.relic_name, stock.relic_prices[relic]])
+					for item in stock.consumables:
+						wares.append("%s %d" % [item.id, stock.consumable_prices[item]])
+				var view := [wares, RngManager.loot_rng.state, RngManager.event_rng.state,
+					RngManager.enemy_rng.state, RngManager.deck_rng.state, RngManager.map_rng.state]
+				if on_screen:
+					screen_view = view
+				else:
+					harness_view = view
+			same = same and screen_view[0] == harness_view[0] and screen_view[0].size() == 7
+			same_stream = same_stream and screen_view.slice(1) == harness_view.slice(1)
+			# The harness's stall draws the stock and then exactly one more.
+			RunManager.start_run(CharacterPool.build_emo_hybrid(), 70708)
+			RunManager.apply_realm_config(script.pledge_config(pledge))
+			RngManager.loot_rng.seed = 6060
+			ShopStock.roll()
+			RngManager.loot_rng.randi_range(0, greetings - 1)
+			var rolled_then_one: int = RngManager.loot_rng.state
+			RunManager.start_run(CharacterPool.build_emo_hybrid(), 70708)
+			RunManager.apply_realm_config(script.pledge_config(pledge))
+			RngManager.loot_rng.seed = 6060
+			script.visit_shop()
+			one_draw = one_draw and RngManager.loot_rng.state == rolled_then_one
+	_check("the harness's stall holds the wares and prices the shop screen's does on the same loot seed, under each pledge, with and without a discount title",
+		same)
+	_check("and leaves the loot stream, and every other stream, where the screen leaves it",
+		same_stream)
+	_check("the greeting's draw is the one a stall costs after its stock, off the screen's own list",
+		one_draw)
+	_reset_consumable_state()
 
 
 ## The state of the five game streams: enemy, event, map, loot, deck.
