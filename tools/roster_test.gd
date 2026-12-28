@@ -140,6 +140,7 @@ func _ready() -> void:
 	_test_scene_scripts_compile()
 	_test_screen_proof()
 	await _test_layout_in_scene_files()
+	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
@@ -3060,6 +3061,60 @@ func _test_layout_in_scene_files() -> void:
 	DirAccess.remove_absolute(PROFILE_TEST_PATH)
 	_check("the settings screen opens showing the profile and writes nothing, and a toggle writes it",
 		shows and not written and written_on_change)
+
+
+## A small tree the packing helper's comparison is tried on: a root, a label with a font size override
+## and, if asked for, an outline override, a metadata entry and a group, each named so the helper
+## reads it as kept (owned by the root).
+func _pack_tree(outline: bool, note: bool, group: bool) -> Control:
+	var root := Control.new()
+	root.name = "Screen"
+	var label := Label.new()
+	label.name = "Title"
+	label.text = "Title"
+	label.add_theme_font_size_override("font_size", 40)
+	if outline:
+		label.add_theme_constant_override("outline_size", 3)
+	if note:
+		label.set_meta("note", "held")
+	if group:
+		label.add_to_group("pack_test_group")
+	root.add_child(label)
+	label.owner = root
+	return root
+
+
+## The packing helper's comparison reads both sides: equal trees differ nowhere, and a theme override,
+## a metadata entry or a group on either side alone is named, whichever side holds it.
+func _test_layout_pack_compare() -> void:
+	var pack: GDScript = load("res://tools/layout_pack.gd")
+	var cases := [
+		["equal trees", false, false, false, false, false, false, ""],
+		["an override only the file sets", false, false, false, true, false, false, "Screen/Title.theme_override_constants/outline_size"],
+		["an override only the screen sets", true, false, false, false, false, false, "Screen/Title.theme_override_constants/outline_size"],
+		["a metadata entry only the file holds", false, false, false, false, true, false, "Screen/Title.metadata/note"],
+		["a metadata entry only the screen holds", false, true, false, false, false, false, "Screen/Title.metadata/note"],
+		["a group only the file holds", false, false, false, false, false, true, "Screen/Title: groups"],
+	]
+	for c in cases:
+		var built := _pack_tree(c[1], c[2], c[3])
+		var loaded := _pack_tree(c[4], c[5], c[6])
+		var diffs: Array[String] = []
+		pack.compare(built, loaded, "Screen", built, diffs)
+		var named := diffs.size() == 1 and diffs[0].begins_with(c[7]) if c[7] != "" else diffs.is_empty()
+		_check("the packing helper's comparison on %s: %s" % [c[0], "no difference" if c[7] == "" else "names it once (" + str(diffs) + ")"], named)
+		built.free()
+		loaded.free()
+	# A control's place follows from its anchors and offsets, so only another kind of node's is read.
+	var placed := Node2D.new()
+	var moved := Node2D.new()
+	moved.position = Vector2(4, 0)
+	var place: Array[String] = []
+	pack.compare(placed, moved, "Screen/Piece", placed, place)
+	_check("the packing helper's comparison reads where a node that is no control stands (%s)" % str(place),
+		place.size() == 1 and place[0].begins_with("Screen/Piece.position"))
+	placed.free()
+	moved.free()
 
 
 func _scene_files(dir: String, found: Array[String]) -> void:
