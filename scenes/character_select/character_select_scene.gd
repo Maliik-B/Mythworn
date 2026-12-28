@@ -1,13 +1,37 @@
 extends Control
 ## Character selection screen: choose your character before starting a run.
+##
+## The layout is in the scene file, with the row the cards stand in empty. The motes and the two
+## cards (one per character, set from a list) are made here.
 
 var _particles: Array[ColorRect] = []
 var _time := 0.0
 var _card_panels: Array[PanelContainer] = []
 
+@onready var _vignette: ColorRect = %Vignette
+@onready var _title: Label = %Title
+@onready var _subtitle: Label = %Subtitle
+@onready var _card_center: CenterContainer = %CardCenter
+@onready var _card_row: HBoxContainer = %CardRow
+@onready var _back_btn: Button = %BackButton
+
 
 func _ready() -> void:
-	_build_ui()
+	_spawn_particles()
+	_build_cards()
+	_back_btn.pressed.connect(_on_back)
+
+	# Animate entrance
+	_title.modulate.a = 0.0
+	_subtitle.modulate.a = 0.0
+	_card_center.modulate.a = 0.0
+	_back_btn.modulate.a = 0.0
+	var tween = create_tween()
+	tween.set_parallel(true)
+	tween.tween_property(_title, "modulate:a", 1.0, 0.8).set_delay(0.2)
+	tween.tween_property(_subtitle, "modulate:a", 1.0, 0.7).set_delay(0.5)
+	tween.tween_property(_card_center, "modulate:a", 1.0, 0.8).set_delay(0.7)
+	tween.tween_property(_back_btn, "modulate:a", 1.0, 0.6).set_delay(1.2)
 	AudioManager.play_music("map")
 
 
@@ -20,66 +44,7 @@ func _process(delta: float) -> void:
 # UI CONSTRUCTION
 # ============================================================
 
-func _build_ui() -> void:
-	# Background
-	var bg = ColorRect.new()
-	bg.color = Color(0.08, 0.06, 0.15)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-
-	# Vignette overlay
-	_add_vignette()
-
-	# Floating particles
-	_spawn_particles()
-
-	# Main layout
-	var margin = MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 40)
-	margin.add_theme_constant_override("margin_right", 40)
-	margin.add_theme_constant_override("margin_top", 30)
-	margin.add_theme_constant_override("margin_bottom", 30)
-	add_child(margin)
-
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 20)
-	margin.add_child(vbox)
-
-	# Title
-	var title = Label.new()
-	title.text = "Choose Your Character"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 42)
-	title.add_theme_color_override("font_color", Color(0.95, 0.82, 0.4))
-	title.modulate.a = 0.0
-	vbox.add_child(title)
-
-	# Subtitle
-	var subtitle = Label.new()
-	subtitle.text = "Each character brings a unique identity to the story"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 18)
-	subtitle.add_theme_color_override("font_color", Color(0.55, 0.5, 0.45))
-	subtitle.modulate.a = 0.0
-	vbox.add_child(subtitle)
-
-	# Spacer
-	var spacer = Control.new()
-	spacer.custom_minimum_size.y = 10
-	vbox.add_child(spacer)
-
-	# Character cards container
-	var card_center = CenterContainer.new()
-	card_center.modulate.a = 0.0
-	vbox.add_child(card_center)
-
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 40)
-	card_center.add_child(hbox)
-
+func _build_cards() -> void:
 	# Character data
 	var characters = [
 		{
@@ -111,56 +76,8 @@ func _build_ui() -> void:
 	for i in characters.size():
 		var data = characters[i]
 		var card = _build_character_card(data, i)
-		hbox.add_child(card)
+		_card_row.add_child(card)
 		_card_panels.append(card)
-
-	# Spacer
-	var spacer2 = Control.new()
-	spacer2.custom_minimum_size.y = 10
-	vbox.add_child(spacer2)
-
-	# Back button
-	var back_btn = Button.new()
-	back_btn.text = "Back"
-	back_btn.custom_minimum_size = Vector2(180, 50)
-	back_btn.add_theme_font_size_override("font_size", 20)
-	back_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	back_btn.modulate.a = 0.0
-
-	var back_style = StyleBoxFlat.new()
-	back_style.set_corner_radius_all(10)
-	back_style.set_border_width_all(2)
-	back_style.bg_color = Color(0.14, 0.11, 0.2)
-	back_style.border_color = Color(0.5, 0.4, 0.3)
-	back_style.content_margin_left = 16
-	back_style.content_margin_right = 16
-	back_style.content_margin_top = 8
-	back_style.content_margin_bottom = 8
-	back_btn.add_theme_stylebox_override("normal", back_style)
-
-	var back_hover = back_style.duplicate()
-	back_hover.bg_color = Color(0.22, 0.17, 0.28)
-	back_hover.border_color = Color(0.65, 0.55, 0.4)
-	back_btn.add_theme_stylebox_override("hover", back_hover)
-
-	var back_pressed = back_style.duplicate()
-	back_pressed.bg_color = Color(0.1, 0.08, 0.14)
-	back_btn.add_theme_stylebox_override("pressed", back_pressed)
-	back_btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	back_btn.add_theme_color_override("font_color", Color(0.7, 0.65, 0.55))
-	back_btn.add_theme_color_override("font_hover_color", Color(0.9, 0.8, 0.6))
-
-	back_btn.pressed.connect(_on_back)
-	vbox.add_child(back_btn)
-
-	# Animate entrance
-	var tween = create_tween()
-	tween.set_parallel(true)
-	tween.tween_property(title, "modulate:a", 1.0, 0.8).set_delay(0.2)
-	tween.tween_property(subtitle, "modulate:a", 1.0, 0.7).set_delay(0.5)
-	tween.tween_property(card_center, "modulate:a", 1.0, 0.8).set_delay(0.7)
-	tween.tween_property(back_btn, "modulate:a", 1.0, 0.6).set_delay(1.2)
 
 
 func _build_character_card(data: Dictionary, _index: int) -> PanelContainer:
@@ -312,28 +229,8 @@ func _build_character_card(data: Dictionary, _index: int) -> PanelContainer:
 
 
 # ============================================================
-# VISUAL EFFECTS (particles, vignette)
+# VISUAL EFFECTS (particles)
 # ============================================================
-
-func _add_vignette() -> void:
-	var vignette = ColorRect.new()
-	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-	vignette.color = Color(0, 0, 0, 0.4)
-	var mat = ShaderMaterial.new()
-	var shader = Shader.new()
-	shader.code = """
-shader_type canvas_item;
-void fragment() {
-	vec2 uv = UV - 0.5;
-	float dist = length(uv) * 1.5;
-	float vig = smoothstep(0.2, 1.0, dist);
-	COLOR = vec4(0.0, 0.0, 0.0, vig * 0.7);
-}
-"""
-	mat.shader = shader
-	vignette.material = mat
-	add_child(vignette)
-
 
 func _spawn_particles() -> void:
 	for i in 25:
@@ -347,6 +244,7 @@ func _spawn_particles() -> void:
 		p.set_meta("vel_y", randf_range(-20, -5))
 		p.set_meta("phase", randf_range(0, TAU))
 		add_child(p)
+		move_child(p, _vignette.get_index() + 1 + i)
 		_particles.append(p)
 
 

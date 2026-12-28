@@ -107,6 +107,7 @@ func _ready() -> void:
 	await _test_mute()
 	await _test_vn_setting_lines()
 	await _test_character_select_deck_count()
+	await _test_character_select_fills_its_row()
 	await _test_entry_trade()
 	await _test_vn_skip()
 	_test_boss_reward()
@@ -2494,6 +2495,33 @@ func _test_character_select_deck_count() -> void:
 	await get_tree().process_frame
 
 
+## The character select's file holds the row its cards stand in empty and its text at full strength; the
+## script makes the two cards into it, one a Select button and one marked coming soon, and begins the
+## entrance with the text clear.
+func _test_character_select_fills_its_row() -> void:
+	var row_path := "Margin/Column/CardCenter/CardRow"
+	var file: Control = load("res://scenes/character_select/character_select_scene.tscn").instantiate()
+	_check("the character select's file holds its card row empty and its text at full strength",
+		file.get_node(row_path).get_child_count() == 0 and file.get_node("Margin/Column/Title").modulate.a == 1.0
+		and file.get_node("Margin/Column/BackButton").modulate.a == 1.0)
+	file.free()
+	var scene: Control = load("res://scenes/character_select/character_select_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	var row: Node = scene.get_node(row_path)
+	var selects := 0
+	var soon := 0
+	for label in row.find_children("*", "Label", true, false):
+		soon += 1 if label.text == "Coming Soon" else 0
+	for btn in row.find_children("*", "Button", true, false):
+		selects += 1 if btn.text == "Select" else 0
+	_check("the character select makes two cards into its row, one to select and one coming soon, and starts its text clear",
+		row.get_child_count() == 2 and scene._card_panels.size() == 2 and row.get_child(0) == scene._card_panels[0]
+		and selects == 1 and soon == 1 and scene._title.modulate.a == 0.0 and scene._back_btn.modulate.a == 0.0)
+	scene.queue_free()
+	await get_tree().process_frame
+
+
 ## R4: each pledge says what it will change under its option, in the approved words, with
 ## the numbers read from its config: two more elites and 10% for the court; 8 Block, 5%, 20% and the
 ## tier it lands in for the common folk. The scene sets each trade under its option.
@@ -3104,6 +3132,11 @@ const LAYOUT_IN_SCENE := [
 		"Confirm", "Confirm/Dim", "Confirm/ConfirmCenter/ConfirmFrame/ConfirmBox/ConfirmLine",
 		"Confirm/ConfirmCenter/ConfirmFrame/ConfirmBox/ConfirmRow/ConfirmBegin",
 		"Confirm/ConfirmCenter/ConfirmFrame/ConfirmBox/ConfirmRow/ConfirmBack", "VersionLabel"]},
+	{"scene": "res://scenes/character_select/character_select_scene.tscn", "added": 25, "after": "Vignette",
+		"before": "Margin",
+		"named": ["Background", "Vignette", "Margin", "Margin/Column", "Margin/Column/Title",
+		"Margin/Column/Subtitle", "Margin/Column/TitleGap", "Margin/Column/CardCenter",
+		"Margin/Column/CardCenter/CardRow", "Margin/Column/ButtonGap", "Margin/Column/BackButton"]},
 ]
 
 
