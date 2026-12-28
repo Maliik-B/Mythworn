@@ -25,7 +25,7 @@ A run in the current build is one act of Camelot.
 
 ## Engineering
 
-In plain terms: the same starting number, called a seed, always produces the same map and the same encounters, so a result can be reproduced and two versions of the code can be compared. Every change is checked by more than 1,300 automated tests. A separate checker catches content that points at something that does not exist. More than a quarter of the code in this repository is this testing and checking code.
+In plain terms: the same starting number, called a seed, always produces the same map, and the same play on it meets the same encounters, so a result can be reproduced and two versions of the code can be compared. Every change is checked by more than 1,300 automated tests. A separate checker catches content that points at something that does not exist. More than a quarter of the code in this repository is this testing and checking code.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) covers the structure, what each decision cost and what is still rough.
 
