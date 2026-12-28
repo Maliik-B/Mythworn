@@ -10,7 +10,8 @@ extends Node
 ##   13/0/1 = %Subtitle    a leading % makes it a unique name, reached as `%Subtitle`
 ##   1-12 = skip           a range of siblings (the last number of the path) left to the code
 ## Every node is named or skipped; one that is neither stops the run and is listed, so none is
-## dropped by accident. `--out` writes the scene (give a scratch path first and read it; a header uid
+## dropped by accident. `--check=<scene>` instead of `--out` compares a scene file already on disk
+## (one edited by hand after it was written) with the built screen and prints each difference. `--out` writes the scene (give a scratch path first and read it; a header uid
 ## the file did not already have is not added). `--verify` then loads the written file without
 ## entering the tree and compares it with the built screen, node by node, property by property.
 ##
@@ -32,6 +33,7 @@ func _ready() -> void:
 	var out := ""
 	var list := false
 	var verify := false
+	var check := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--scene="):
 			scene_path = arg.substr(8)
@@ -43,6 +45,8 @@ func _ready() -> void:
 			list = true
 		elif arg == "--verify":
 			verify = true
+		elif arg.begins_with("--check="):
+			check = arg.substr(8)
 	var packed := load(scene_path) as PackedScene
 	if packed == null:
 		print("LAYOUT PACK: no scene at %s" % scene_path)
@@ -55,8 +59,8 @@ func _ready() -> void:
 		_list(root, "")
 		get_tree().quit(0)
 		return
-	if names_file == "" or out == "" or not _read_names(names_file):
-		print("LAYOUT PACK: give --names=<file> and --out=<scene>, or --list.")
+	if names_file == "" or (out == "" and check == "") or not _read_names(names_file):
+		print("LAYOUT PACK: give --names=<file> and --out=<scene> or --check=<scene>, or --list.")
 		get_tree().quit(1)
 		return
 	var unnamed: Array[String] = []
@@ -66,6 +70,9 @@ func _ready() -> void:
 		for line in unnamed:
 			print("  " + line)
 		get_tree().quit(1)
+		return
+	if check != "":
+		get_tree().quit(0 if _verify_file(root, check) else 1)
 		return
 	root.scene_file_path = ""
 	var result := PackedScene.new()
@@ -77,17 +84,28 @@ func _ready() -> void:
 	_keep_header_uid(out, original)
 	print("LAYOUT PACK: wrote %s (%d nodes)" % [out, _count(root, root)])
 	if verify:
-		var diffs: Array[String] = []
-		var again := (ResourceLoader.load(out, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene).instantiate()
-		_compare(root, again, root.name, root, diffs)
-		for d in diffs:
-			print("  DIFFERS " + d)
-		print("LAYOUT PACK: %s" % ("verified, the file holds what the script built" if diffs.is_empty() \
-			else "%d differences" % diffs.size()))
-		again.free()
-		get_tree().quit(0 if diffs.is_empty() else 1)
+		get_tree().quit(0 if _verify_file(root, out) else 1)
 		return
 	get_tree().quit(0)
+
+
+## Loads a scene file without entering the tree and compares it with the built screen (whose kept
+## nodes `_name_nodes` has just marked), printing each difference. `--check=<file>` does this alone,
+## for a file edited by hand after it was written.
+func _verify_file(root: Node, file: String) -> bool:
+	var diffs: Array[String] = []
+	var loaded := ResourceLoader.load(file, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	if loaded == null:
+		print("LAYOUT PACK: could not load %s" % file)
+		return false
+	var again := loaded.instantiate()
+	_compare(root, again, root.name, root, diffs)
+	for d in diffs:
+		print("  DIFFERS " + d)
+	print("LAYOUT PACK: %s" % ("verified, the file holds what the script built" if diffs.is_empty() \
+		else "%d differences" % diffs.size()))
+	again.free()
+	return diffs.is_empty()
 
 
 func _list(node: Node, path: String) -> void:
@@ -173,6 +191,8 @@ func _compare(built: Node, loaded: Node, path: String, root: Node, diffs: Array[
 	if built.get_class() != loaded.get_class():
 		diffs.append("%s: class %s, file %s" % [path, built.get_class(), loaded.get_class()])
 		return
+	if built.name != loaded.name:
+		diffs.append("%s: named %s, file %s" % [path, built.name, loaded.name])
 	for prop in built.get_property_list():
 		if not (prop["usage"] & PROPERTY_USAGE_STORAGE) or prop["name"] in ["position", "size", "owner", "scene_file_path"]:
 			continue
