@@ -129,6 +129,7 @@ static func rows() -> Array:
 			"route_configs", LINTER),
 		make_row("architecture pledges", ARCHITECTURE, "It reads the (\\w+) pledges from", "pledges", LINTER),
 		make_row("architecture plans", ARCHITECTURE, "up to ([\\d,]+) plans a decision", "plans", LINTER),
+		make_row("architecture verify sets", ARCHITECTURE, "`--verify` plays (\\w+) sets of fights", "verify_sets", LINTER),
 		make_row("architecture loadouts", ARCHITECTURE, "fixed: ([\\d,]+) loadouts against", "loadouts", HARNESS),
 		make_row("architecture fights", ARCHITECTURE, "loadouts against ([\\d,]+) fights", "fights", HARNESS),
 		make_row("architecture cards checked", ARCHITECTURE, "that is (?:about )?([\\d,]+) cards", "verify_cards", HARNESS),

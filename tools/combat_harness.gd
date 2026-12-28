@@ -29,6 +29,17 @@ const SAMPLE_RUNS := 150
 const SAMPLE_SEED_BASE := 1000
 const SAMPLE_PLAYERS := ["water", "physical", "random"]
 const SAMPLE_PLEDGES := ["neutral", "court", "folk"]
+## The sets of fights --verify plays, in the order it plays them; the documents say how many there are.
+const VERIFY_SETS := ["fixed", "sampled", "registry"]
+## The registry set of --verify, built from the registries so that every card, relic, title, held item,
+## companion and enemy is in at least one fight. Each loadout is the starting deck and this many more
+## cards of the deck index (a deck of the plain ones for each, then one of the upgraded ones); the
+## encounters go round by turns over every key the tables name and every event fight, so many times
+## round; each fight is played on this many seeds, from this base.
+const REGISTRY_DECK_EXTRA := 6
+const REGISTRY_ENCOUNTER_TURNS := 3
+const REGISTRY_TRIALS := 8
+const REGISTRY_SEED_BASE := 9000
 ## The content linter's static event-fight map, for the enemies a registry check lists.
 const ContentLinter := preload("res://tools/content_linter.gd")
 const DocFacts := preload("res://tools/doc_facts.gd")
@@ -47,7 +58,7 @@ var _trials := TRIALS
 var _only: PackedStringArray = []
 var _daily_seed := 0
 var _verify := false  # --verify: check the planner's copy against the engine instead of reporting
-var _verify_part := ""  # --verify=fixed or --verify=sampled plays one set of fights alone
+var _verify_part := ""  # --verify=fixed, =sampled or =registry plays one set of fights alone
 var _sample_runs := SAMPLE_RUNS  # --sample-runs=N: more or fewer sampled runs than the checked-in list holds
 
 var _character: CharacterData
@@ -102,29 +113,39 @@ func _ready() -> void:
 
 
 ## --verify: the planner's copy checked against the engine before every card and every enemy turn,
-## on two sets of fights, printed apart and then summed. The fixed set is the loadout x fight matrix
+## on three sets of fights, printed apart and then summed. The fixed set is the loadout x fight matrix
 ## below. The sampled set is the fights of whole runs walked by the run harness on a fixed list of
 ## seeds, three players and three pledges by turns: every fight it opens carries what a run really
 ## brings to that floor (deck, upgrades, relics, titles, pack, companion, Passion, HP, the realm's
-## difficulty, a boon) against an encounter the floor rolled. Prints the counts, every mismatch by card
-## and field, the predictions skipped by rule, and what no fight of either set ever held. A clean run
-## says the copy knows everything these fights do; a mismatch is a model gap. The ones in
-## KNOWN_MISMATCHES do not fail the run; a new one does, and exits 1. `--verify=fixed` and
-## `--verify=sampled` play one set alone.
+## difficulty, a boon) against an encounter the floor rolled. The registry set is built from the
+## registries at run time so that every card, relic, title, held item, companion and enemy is in at least
+## one fight: the loadouts hold each card of the deck index, plain and upgraded, with the relics, titles,
+## items and companions going round by turns, and the encounters go round over every key the tables name
+## and every event fight. Prints the counts, every mismatch by card and field, the predictions skipped by
+## rule, and what no fight of any set ever held; on a run that plays the registry set, a name no fight
+## held is a failure. A clean run says the copy knows everything these fights do; a mismatch is a model
+## gap. The ones in KNOWN_MISMATCHES do not fail the run; a new one does, and exits 1. `--verify=fixed`,
+## `--verify=sampled` and `--verify=registry` play one set alone.
 func _run_verify() -> void:
 	_cbt.verify_on = true
-	var fixed_stats := {"cards": 0, "turns": 0, "fights": 0, "mismatches": {}}
-	var sampled_stats := {"cards": 0, "turns": 0, "fights": 0, "mismatches": {}}
-	if _verify_part != "sampled":
-		_run_verify_fixed()
+	var stats := {}
+	for set_name in VERIFY_SETS:
+		stats[set_name] = {"cards": 0, "turns": 0, "fights": 0, "mismatches": {}}
+		if _verify_part != "" and _verify_part != set_name:
+			continue
+		match set_name:
+			"fixed":
+				_run_verify_fixed()
+			"sampled":
+				_run_verify_sampled()
+			"registry":
+				_run_verify_registry()
 		if _aborted:
 			return
-		fixed_stats = _take_verify_stats()
-	if _verify_part != "fixed":
-		_run_verify_sampled()
-		if _aborted:
-			return
-		sampled_stats = _take_verify_stats()
+		stats[set_name] = _take_verify_stats()
+	var fixed_stats: Dictionary = stats["fixed"]
+	var sampled_stats: Dictionary = stats["sampled"]
+	var registry_stats: Dictionary = stats["registry"]
 	print("\nVERIFY: the planner's copy against the engine")
 	print("  fixed set:   11 loadouts x 5 fights x 25 trials, %d fights" % fixed_stats["fights"])
 	print("    cards checked: %d   enemy turns checked: %d   mismatches: %d" % [fixed_stats["cards"],
@@ -134,16 +155,21 @@ func _run_verify() -> void:
 		SAMPLE_SEED_BASE, SAMPLE_SEED_BASE + _sample_runs - 1, sampled_stats["fights"]])
 	print("    cards checked: %d   enemy turns checked: %d   mismatches: %d" % [sampled_stats["cards"],
 		sampled_stats["turns"], sampled_stats["mismatches"].size()])
-	var all_mismatches: Dictionary = fixed_stats["mismatches"].duplicate()
-	for k in sampled_stats["mismatches"]:
-		if all_mismatches.has(k):
-			all_mismatches[k] = [all_mismatches[k][0] + sampled_stats["mismatches"][k][0], all_mismatches[k][1]]
-		else:
-			all_mismatches[k] = sampled_stats["mismatches"][k]
-	print("  both sets:")
+	print("  registry set: %d loadouts x %d fights x %d trials, built from the registries, %d fights" % [
+		_registry_loadouts, _registry_fights_each, REGISTRY_TRIALS, registry_stats["fights"]])
+	print("    cards checked: %d   enemy turns checked: %d   mismatches: %d" % [registry_stats["cards"],
+		registry_stats["turns"], registry_stats["mismatches"].size()])
+	var all_mismatches: Dictionary = {}
+	for part in [fixed_stats, sampled_stats, registry_stats]:
+		for k in part["mismatches"]:
+			if all_mismatches.has(k):
+				all_mismatches[k] = [all_mismatches[k][0] + part["mismatches"][k][0], all_mismatches[k][1]]
+			else:
+				all_mismatches[k] = part["mismatches"][k]
+	print("  all sets:")
 	print("  cards checked: %d   enemy turns checked: %d   distinct mismatches: %d" % [
-		fixed_stats["cards"] + sampled_stats["cards"], fixed_stats["turns"] + sampled_stats["turns"],
-		all_mismatches.size()])
+		fixed_stats["cards"] + sampled_stats["cards"] + registry_stats["cards"],
+		fixed_stats["turns"] + sampled_stats["turns"] + registry_stats["turns"], all_mismatches.size()])
 	var keys: Array = all_mismatches.keys()
 	keys.sort()
 	var fresh := 0
@@ -160,13 +186,19 @@ func _run_verify() -> void:
 			print("  FAIL stale known mismatch, it no longer occurs: %s" % k)
 			stale += 1
 	_print_skips()
-	_print_holes()
+	# What the registries hold that no fight had is a failure on a run that played the registry set,
+	# which is built to meet every name; the other sets alone are not.
+	var missed := _print_holes()
+	var holes_fail := _verify_part in ["", "registry"] and not missed.is_empty()
+	if holes_fail:
+		for line in missed:
+			print("  FAIL " + line)
 	# The figures the documents state about this run are held to it, but only when it is the whole run
-	# at its own size: both sets, the sampled runs the checked-in list holds and the fixed set's trials.
+	# at its own size: every set, the sampled runs the checked-in list holds and the fixed set's trials.
 	var wrong := 0
 	if _verify_part == "" and _sample_runs == SAMPLE_RUNS and _trials >= 25:
-		var cards: int = fixed_stats["cards"] + sampled_stats["cards"]
-		var turns: int = fixed_stats["turns"] + sampled_stats["turns"]
+		var cards: int = fixed_stats["cards"] + sampled_stats["cards"] + registry_stats["cards"]
+		var turns: int = fixed_stats["turns"] + sampled_stats["turns"] + registry_stats["turns"]
 		var findings := document_findings({"verify_cards": cards, "verify_turns": turns,
 			"verify_sum": cards + turns, "loadouts": _fixed_loadouts, "fights": _fixed_fights,
 			"sampled_fights": sampled_stats["fights"]}, DocFacts.read_docs())
@@ -182,8 +214,11 @@ func _run_verify() -> void:
 	if wrong > 0:
 		verdict = "%d new, %d stale, %d %s the documents get wrong" % [fresh, stale, wrong,
 			"figure" if wrong == 1 else "figures"]
+	if holes_fail:
+		verdict = "%d new, %d stale, names no fight met" % [fresh, stale] + (", %d %s the documents get wrong" % [
+			wrong, "figure" if wrong == 1 else "figures"] if wrong > 0 else "")
 	print("\n  %s\n\n== verify done: %s ==\n" % [_cbt.memory_summary(), verdict])
-	get_tree().quit(1 if fresh + stale + wrong > 0 else 0)
+	get_tree().quit(1 if fresh + stale + wrong > 0 or holes_fail else 0)
 
 
 ## The counts and mismatches of the set just played, taken off the planner so the next set starts at
@@ -203,6 +238,8 @@ var _taken_turns := 0
 var _taken_fights := 0
 var _fixed_loadouts := 0  # how many loadouts and fights the fixed set held, as it built them
 var _fixed_fights := 0
+var _registry_loadouts := 0  # how many loadouts the registry set held, and fights each, as it built them
+var _registry_fights_each := 0
 
 
 ## The figures the README and the architecture notes state about this verification, held to the counts
@@ -276,26 +313,150 @@ func _print_skips() -> void:
 		print("    none")
 
 
-## What the registries hold that no fight of either set had, by kind. A card or enemy is met when a
-## fight began holding it (a companion's card, when one of its plays was compared); a relic, title, item
-## and companion when a fight began carrying it.
-func _print_holes() -> void:
-	var seen: Dictionary = _cbt.verify_seen
-	var kinds: Array = []  # [label, prefix, names]
+## The registry set: loadouts and the fights each plays, built from the registries when the set runs and
+## from nothing listed by hand, so a card, relic, title, item, companion or encounter added to a registry
+## is in a fight the next time this runs. Names only: no fight is played and nothing is drawn.
+##
+## Each card of the deck index but the starting deck's goes into a deck beside the starting deck, a few a
+## deck, once plain and once upgraded. The relics, the titles (two worn, as a run wears them), the held
+## items and the companions go round by turns over those loadouts, and each relic is carried by two loadouts
+## half the list apart, an odd number, so Excalibur is met in both of its modes and the Thurible on both
+## sides, which the loadouts take by their place in the list. The player commits to Blazing, to Hollow and
+## to neither by turns, so the Physical cards are played, from a Passion that goes round too. The
+## encounters go round over every key the tables name and every event fight, so many times each.
+static func registry_plan(character: CharacterData) -> Dictionary:
+	var starter := {}
+	for c in character.starting_deck:
+		starter[c.card_name] = true
+	var extras: Array = []
+	for n in CardPool.build_card_index(character):
+		if not starter.has(n):
+			extras.append(n)
+	var decks := ceili(float(extras.size()) / REGISTRY_DECK_EXTRA)
+	var count := decks * 2
+	var relic_names := registry_relic_names()
+	var title_ids: Array = []
+	for t in TitlePool.get_all_titles():
+		title_ids.append(t.title_id)
+	var item_ids: Array = ConsumablePool.all_ids()
+	var companions: Array = [&""]
+	companions.append_array(PetPool.all_ids())
+	var encounters := registry_encounters()
+	var each := ceili(float(REGISTRY_ENCOUNTER_TURNS * encounters.size()) / count)
+	var half := count / 2
+	var offset := half if half % 2 == 1 else half + 1
+	var poles := [[true, 50], [true, -50], [false, 0]]
+	var loadouts: Array = []
+	for j in count:
+		var relics: Array = []
+		for i in relic_names.size():
+			if j == i % count or j == (i + offset) % count:
+				relics.append(relic_names[i])
+		var titles: Array = []
+		var items: Array = []
+		for k in 2:
+			titles.append(title_ids[(2 * j + k) % title_ids.size()])
+			items.append(item_ids[(2 * j + k) % item_ids.size()])
+		var slots: Array = []
+		for k in each:
+			var n := j * each + k
+			slots.append({"slot": n % encounters.size(), "commit": poles[n % poles.size()][0],
+				"target": poles[n % poles.size()][1]})
+		loadouts.append({
+			"index": j, "upgraded": j >= decks,
+			"cards": extras.slice((j % decks) * REGISTRY_DECK_EXTRA, (j % decks + 1) * REGISTRY_DECK_EXTRA),
+			"relics": relics, "titles": titles, "items": items, "pet": companions[j % companions.size()],
+			"excalibur": RunManager.ExcaliburMode.SWORD if j % 2 == 0 else RunManager.ExcaliburMode.SIGHT,
+			"thurible": RunManager.ThuribleMode.BLAZING if j % 2 == 0 else RunManager.ThuribleMode.HOLLOW,
+			"realm": &"yggdrasil" if j % 4 >= 2 else &"camelot", "fights": slots,
+		})
+	return {"loadouts": loadouts, "encounters": encounters, "fights_each": each}
+
+
+## The Passion a registry fight starts from, on its trial: a player who commits starts at its pole, at
+## the middle, and most of the way to the pole, in turn, and one who commits to neither at each side of
+## the middle and well toward each pole, so the tiers the powers and relics read are all met.
+static func registry_passion(commit: bool, target: int, trial: int) -> int:
+	if commit:
+		return [target, 0, target * 3 / 5, target][trial % 4]
+	return [30, -30, 55, -55][trial % 4]
+
+
+## A loadout in words, one line: what a mismatch's first example carries so the fight can be rebuilt.
+static func registry_label(lo: Dictionary) -> String:
+	return "%s cards %s; relics %s; titles %s; items %s; companion %s; Excalibur %s; Thurible %s; realm %s" % [
+		"upgraded" if lo["upgraded"] else "plain", ", ".join(lo["cards"]), ", ".join(lo["relics"]),
+		", ".join(lo["titles"]), ", ".join(lo["items"]), str(lo["pet"]) if lo["pet"] != &"" else "none",
+		"sword" if lo["excalibur"] == RunManager.ExcaliburMode.SWORD else "sight",
+		"blazing" if lo["thurible"] == RunManager.ThuribleMode.BLAZING else "hollow", lo["realm"]]
+
+
+## Every encounter the game can field, as [kind, key]: each key the tables name (an opener and the regular
+## rows, the elites, the bosses), then every fight an event can start. Nothing is drawn, so no random
+## stream moves.
+static func registry_encounters() -> Array:
+	var out: Array = []
+	var keys := EnemyPool.table_keys()
+	for key in keys["combat"]:
+		out.append(["combat", key])
+	for key in keys["elites"]:
+		out.append(["elite", key])
+	for key in keys["bosses"]:
+		out.append(["boss", key])
+	for key in ContentLinter.event_fight_keys():
+		out.append(["event", key])
+	return out
+
+
+## The enemies of one encounter, fresh.
+static func registry_group(encounter: Array) -> Array[EnemyData]:
+	var out: Array[EnemyData] = []
+	match encounter[0]:
+		"combat":
+			out.assign(EnemyPool._compose(encounter[1], 1.0))
+		"elite":
+			out.append(EnemyPool._elite(encounter[1], 1.0))
+		"boss":
+			out.assign(EnemyPool._boss(encounter[1], 1.0))
+		"event":
+			out.assign(ContentLinter.event_fight(encounter[1]))
+	return out
+
+
+## Every enemy the game can field, by name: each encounter above and every enemy in it.
+static func registry_enemy_names() -> Array:
+	var names := {}
+	for encounter in registry_encounters():
+		for en in registry_group(encounter):
+			names[en.enemy_name] = true
+	return names.keys()
+
+
+## Every relic of every pool, by name, in the order the pools are read.
+static func registry_relic_names() -> Array:
+	var names: Array = []
+	for list in [RelicPool._build_pool(), RelicPool._build_quest_pool(), RelicPool._build_bram_pool(),
+			RelicPool._build_neve_pool(), RelicPool._build_woken_pool()]:
+		for r in list:
+			if not names.has(r.relic_name):
+				names.append(r.relic_name)
+	return names
+
+
+## What the registries hold, by kind, as [label, prefix, names]: each card (the deck index, the
+## companions' decks and the sword's card), relic, title, held item, companion and enemy. The prefix is
+## the one the planner notes a fight's contents under (verify_seen).
+static func registry_kinds(character: CharacterData) -> Array:
+	var kinds: Array = []
 	var card_names := {}
-	for n in CardPool.build_card_index(_character):
+	for n in CardPool.build_card_index(character):
 		card_names[n] = true
 	for id in PetPool.all_ids():
 		for c in PetPool.build_cards(id):
 			card_names[c.card_name] = true
 	card_names[CardPool.build_excalibur_card().card_name] = true
 	kinds.append(["cards", "card:", card_names.keys()])
-	var relic_names := {}
-	for list in [RelicPool._build_pool(), RelicPool._build_quest_pool(), RelicPool._build_bram_pool(),
-			RelicPool._build_neve_pool(), RelicPool._build_woken_pool()]:
-		for r in list:
-			relic_names[r.relic_name] = true
-	kinds.append(["relics", "relic:", relic_names.keys()])
+	kinds.append(["relics", "relic:", registry_relic_names()])
 	var title_ids: Array = []
 	for t in TitlePool.get_all_titles():
 		title_ids.append(String(t.title_id))
@@ -308,8 +469,15 @@ func _print_holes() -> void:
 	for id in PetPool.all_ids():
 		pet_ids.append(String(id))
 	kinds.append(["companions", "pet:", pet_ids])
-	kinds.append(["enemies", "enemy:", _registry_enemy_names()])
-	print("\n  what no fight of either set had (the registries hold it; a fight met it when it began holding it):")
+	kinds.append(["enemies", "enemy:", registry_enemy_names()])
+	return kinds
+
+
+## What of those names no fight met, by kind and sorted. A fight met a name when it began holding it,
+## and a card also when one of its plays was compared (a companion's card is met by a play alone). `seen`
+## is what the planner noted (verify_seen); nothing here plays a fight.
+static func holes(seen: Dictionary, kinds: Array) -> Dictionary:
+	var out := {}
 	for kind in kinds:
 		var missing: Array = []
 		for n in kind[2]:
@@ -317,37 +485,128 @@ func _print_holes() -> void:
 			if not met:
 				missing.append(n)
 		missing.sort()
+		out[kind[0]] = missing
+	return out
+
+
+## The cards a fight held and no play of was ever compared, sorted. A card that cannot be played (a curse
+## that crowds the hand) is left out, since nothing could ever compare a play of it.
+static func unplayed(seen: Dictionary, character: CharacterData) -> Array:
+	var index := CardPool.build_card_index(character)
+	var out: Array = []
+	for n in index:
+		if not index[n].unplayable and seen.has("card:" + n) and not seen.has("played:" + n):
+			out.append(n)
+	for id in PetPool.all_ids():
+		for c in PetPool.build_cards(id):
+			if seen.has("card:" + c.card_name) and not seen.has("played:" + c.card_name):
+				out.append(c.card_name)
+	out.sort()
+	return out
+
+
+## The lines that fail a run for what no fight met: one for each kind with a name no fight held, and one
+## for the cards held and never played. None when every name was met.
+static func hole_failures(found: Dictionary, never_played: Array) -> Array[String]:
+	var out: Array[String] = []
+	for label in found:
+		if found[label].size() > 0:
+			out.append("%d %s the registries hold that no fight met: %s" % [found[label].size(), label,
+				", ".join(found[label])])
+	if never_played.size() > 0:
+		out.append("%d cards a fight held and no play of was ever compared: %s" % [never_played.size(),
+			", ".join(never_played)])
+	return out
+
+
+## What no fight of any set had, by kind, and the cards held and never played: printed, and the lines
+## that fail a run for it.
+func _print_holes() -> Array[String]:
+	var seen: Dictionary = _cbt.verify_seen
+	var kinds := registry_kinds(_character)
+	var found := holes(seen, kinds)
+	print("\n  what no fight of any set had (the registries hold it; a fight met it when it began holding it):")
+	for kind in kinds:
+		var missing: Array = found[kind[0]]
 		print("    %-10s %d of %d never met" % [kind[0], missing.size(), kind[2].size()])
 		if missing.size() > 0:
 			print("      " + ", ".join(missing))
-	var playable_unplayed: Array = []
-	for n in card_names:
-		if seen.has("card:" + n) and not seen.has("played:" + n):
-			playable_unplayed.append(n)
-	playable_unplayed.sort()
-	print("    cards a fight held and no play of was ever compared: %d" % playable_unplayed.size())
-	if playable_unplayed.size() > 0:
-		print("      " + ", ".join(playable_unplayed))
+	var never_played := unplayed(seen, _character)
+	print("    cards a fight held and no play of was ever compared: %d" % never_played.size())
+	if never_played.size() > 0:
+		print("      " + ", ".join(never_played))
+	return hole_failures(found, never_played)
 
 
-## Every enemy the game can field, by name: each encounter the tables name, each composition built for
-## one, and every fight an event can start. Nothing is drawn, so no random stream moves.
-func _registry_enemy_names() -> Array:
-	var names := {}
-	var keys := EnemyPool.table_keys()
-	var groups: Array = []
-	for key in keys["combat"]:
-		groups.append(EnemyPool._compose(key, 1.0))
-	for key in keys["elites"]:
-		groups.append([EnemyPool._elite(key, 1.0)])
-	for key in keys["bosses"]:
-		groups.append(EnemyPool._boss(key, 1.0))
-	for key in ContentLinter.event_fight_keys():
-		groups.append(ContentLinter.event_fight(key))
-	for group in groups:
-		for en in group:
-			names[en.enemy_name] = true
-	return names.keys()
+## The registry set: each loadout of the plan plays its encounters, each on REGISTRY_TRIALS seeds, every
+## card and enemy turn checked as in the other sets. Every fight starts from a fresh run, so what a loadout
+## wears is worn as a run wears it.
+func _run_verify_registry() -> void:
+	var plan := registry_plan(_character)
+	var encounters: Array = plan["encounters"]
+	var index := CardPool.build_card_index(_character)
+	_registry_loadouts = plan["loadouts"].size()
+	_registry_fights_each = plan["fights_each"]
+	for lo in plan["loadouts"]:
+		var label := registry_label(lo)
+		for k in lo["fights"].size():
+			var fight: Dictionary = lo["fights"][k]
+			var encounter: Array = encounters[fight["slot"]]
+			for t in REGISTRY_TRIALS:
+				var seed_val: int = REGISTRY_SEED_BASE \
+					+ (lo["index"] * _registry_fights_each + k) * REGISTRY_TRIALS + t
+				var start := registry_passion(fight["commit"], fight["target"], t)
+				_cbt.verify_where = "registry loadout %d, %s:%s, seed %d, Passion %d, %s; %s" % [lo["index"],
+					encounter[0], encounter[1], seed_val, start,
+					("commits to %+d" % fight["target"]) if fight["commit"] else "commits to neither", label]
+				_play_registry_fight(lo, fight, start, index, registry_group(encounter), seed_val)
+				if not _cbt.within_memory_ceiling("registry loadout %d, %s" % [lo["index"], encounter[1]]):
+					_aborted = true
+					get_tree().quit(1)
+					return
+	_cbt.verify_where = ""
+
+
+## One fight of the registry set, from a fresh run that wears the loadout: the relics, the two titles, the
+## items, the companion, the modes, the Passion, and the HP the run holds once the titles are on.
+func _play_registry_fight(lo: Dictionary, fight: Dictionary, start_passion: int, index: Dictionary,
+		enemies: Array[EnemyData], seed_val: int) -> void:
+	RunManager.start_run(_character, seed_val, lo["realm"])
+	RunManager.set_pet(lo["pet"])
+	for n in lo["relics"]:
+		RunManager.add_relic(RelicPool.get_relic_by_name(n))
+	for id in lo["titles"]:
+		RunManager.award_title(id)
+	for id in lo["items"]:
+		RunManager.consumables.append(ConsumablePool.get_consumable(id))
+	RunManager.excalibur_mode = lo["excalibur"]
+	RunManager.thurible_mode = lo["thurible"]
+	RunManager.passion.current_value = start_passion
+	RunManager.current_hp = RunManager.max_hp
+	var deck: Array[CardData] = CharacterPool.emo_starting_deck()
+	for n in lo["cards"]:
+		var c: CardData = index[n].duplicate_card()
+		if lo["upgraded"]:
+			c.upgrade_card()
+		deck.append(c)
+	var eng := CombatEngine.new()
+	eng.instant = true
+	add_child(eng)
+	eng.start_combat(deck, RunManager.current_hp, RunManager.max_hp, enemies)
+	var guard := 0
+	while eng.phase == CombatEngine.Phase.PLAYER_TURN and eng.turn_number < MAX_TURNS:
+		guard += 1
+		if guard > 400:
+			break
+		_cbt.play_turn(eng, fight["commit"], fight["target"])
+		if eng.phase != CombatEngine.Phase.PLAYER_TURN:
+			break
+		var predicted := _cbt.verify_enemy_turn_before(eng, fight["commit"], fight["target"])
+		eng.end_player_turn()
+		_cbt.verify_enemy_turn_after(eng, predicted)
+	eng.free()
+	RunManager.set_pet(&"")
+	RunManager.consumables.clear()
 
 
 ## Reads the command-line arguments after `--`: --daily, --seed=N, --trials=N, --only=a,b.

@@ -906,6 +906,7 @@ func _doc_facts_world(w: Dictionary) -> Dictionary:
 	t["tools_share"] = float(_gd_lines("res://tools")) / float(_gd_lines("res://"))
 	t["combat_scene_lines"] = _line_count(texts.get(COMBAT_SCENE, "")) if _longest_screen(texts) == COMBAT_SCENE else -1
 	t["plans"] = HarnessCombat.PLAN_NODE_BUDGET
+	t["verify_sets"] = _script_const("res://tools/combat_harness.gd", "VERIFY_SETS").size()
 	t["hunt_hp"] = int(_script_const("res://tools/gamebreak_hunt.gd", "WALL_HP"))
 	t["hunt_cards"] = int(_script_const("res://tools/gamebreak_hunt.gd", "LOOP_CARDS"))
 	t["hunt_energy"] = int(_script_const("res://tools/gamebreak_hunt.gd", "ENERGY_HOARD"))

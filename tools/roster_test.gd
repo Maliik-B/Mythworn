@@ -136,6 +136,8 @@ func _ready() -> void:
 	_test_harness_foretells_the_enemy_moves()
 	_test_strip_keeps_the_first_block()
 	_test_foretelling_does_not_move_the_plan()
+	_test_registry_set_is_built_from_the_registries()
+	_test_a_name_no_fight_met_fails()
 	_test_planner_reads_no_private_field()
 	_test_area_passion_counts_every_enemy_struck()
 	_test_harness_policy_decides()
@@ -5202,6 +5204,19 @@ func _test_harness_foretells_the_enemy_moves() -> void:
 		r[0].is_empty() and RunManager.passion.current_value == r[1]["passion"] and r[1]["foes"][0]["zeal"] == 4
 		and r[1]["passion"] < first_turn)
 	eng.free()
+
+	# The cap on the pull: Zealotry 20 would take 0.3 to 1.02, and the pull never passes 0.85, so 40 keeps 6.
+	var heavy_pull := PassionCenterEffect.new()
+	heavy_pull.strength = 0.3
+	var zealot := _effects_enemy("Zealot", 100, [heavy_pull])
+	zealot.starting_statuses.append([StatusEffects.ZEALOTRY, 20])
+	RunManager.passion.current_value = 40
+	eng = _policy_fight([], 80, [zealot])
+	r = _foretell(policy, eng)
+	_check("an enemy's pull is capped at 0.85: 40 -> 6 as the engine has it (copy %d, engine %d)" % [
+			r[1]["passion"], RunManager.passion.current_value],
+		r[0].is_empty() and RunManager.passion.current_value == 6 and r[1]["passion"] == 6)
+	eng.free()
 	RunManager.passion.current_value = saved_passion
 	RunManager.relics.assign(saved_relics)
 	RunManager.active_title_slots.assign(saved_titles)
@@ -5301,6 +5316,108 @@ func _test_foretelling_does_not_move_the_plan() -> void:
 	RunManager.passion.current_value = saved_passion
 	RunManager.relics.assign(saved_relics)
 	RunManager.active_title_slots.assign(saved_titles)
+
+
+## The registry set of --verify is built from the registries, with no fight played: from what the plan
+## holds, every card, relic, title, held item, companion and enemy the registries hold is in at least one
+## fight; each card of the deck index but the starting deck's is in a plain deck and an upgraded one;
+## every encounter comes round at least as often as asked; and Excalibur and the Thurible are each met
+## on both sides of their choice.
+func _test_registry_set_is_built_from_the_registries() -> void:
+	var character := CharacterPool.build_emo_hybrid()
+	var plan := CombatHarness.registry_plan(character)
+	var loadouts: Array = plan["loadouts"]
+	var encounters: Array = plan["encounters"]
+	var seen := {}
+	var excalibur_modes := {}
+	var thurible_modes := {}
+	var rounds := {}
+	var poles := {}
+	var decks := {"plain": {}, "upgraded": {}}
+	var starter := CharacterPool.emo_starting_deck()
+	for lo in loadouts:
+		for c in starter:
+			seen["card:" + c.card_name] = true
+		for n in lo["cards"]:
+			seen["card:" + n] = true
+			decks["upgraded" if lo["upgraded"] else "plain"][n] = decks["upgraded" if lo["upgraded"] else "plain"].get(n, 0) + 1
+		for n in lo["relics"]:
+			seen["relic:" + n] = true
+			if n == "Excalibur":
+				excalibur_modes[lo["excalibur"]] = true
+				if lo["excalibur"] == RunManager.ExcaliburMode.SWORD:
+					seen["card:" + CardPool.build_excalibur_card().card_name] = true
+			if n == "The Thurible":
+				thurible_modes[lo["thurible"]] = true
+		for id in lo["titles"]:
+			seen["title:" + String(id)] = true
+		for id in lo["items"]:
+			seen["item:" + String(id)] = true
+		if lo["pet"] != &"":
+			seen["pet:" + String(lo["pet"])] = true
+			for c in PetPool.build_cards(lo["pet"]):
+				seen["played:" + c.card_name] = true  # a companion's card arrives every turn
+		for fight in lo["fights"]:
+			rounds[fight["slot"]] = rounds.get(fight["slot"], 0) + 1
+			poles[[fight["commit"], fight["target"]]] = true
+			for en in CombatHarness.registry_group(encounters[fight["slot"]]):
+				seen["enemy:" + en.enemy_name] = true
+	var found := CombatHarness.holes(seen, CombatHarness.registry_kinds(character))
+	var missing := 0
+	for label in found:
+		missing += found[label].size()
+	_check("the registry set's loadouts reach every card, relic, title, item, companion and enemy the registries hold (%d loadouts; missing %s)" % [
+		loadouts.size(), str(found)], missing == 0 and loadouts.size() > 10)
+	var index := CardPool.build_card_index(character)
+	var starter_names := {}
+	for c in starter:
+		starter_names[c.card_name] = true
+	var once_each := true
+	var wanted := 0
+	for n in index:
+		if starter_names.has(n):
+			continue
+		wanted += 1
+		once_each = once_each and decks["plain"].get(n, 0) == 1 and decks["upgraded"].get(n, 0) == 1
+	_check("each of the %d cards of the deck index beside the starting deck's is in one plain deck and one upgraded deck" % wanted,
+		once_each and decks["plain"].size() == wanted and decks["upgraded"].size() == wanted)
+	var least := 1000000
+	for i in encounters.size():
+		least = mini(least, rounds.get(i, 0))
+	_check("the %d encounters (every key of the tables and every event fight) each come round at least %d times (fewest %d)" % [
+		encounters.size(), CombatHarness.REGISTRY_ENCOUNTER_TURNS, least],
+		least >= CombatHarness.REGISTRY_ENCOUNTER_TURNS and encounters.size() >= 29)
+	_check("Excalibur is met in both its modes and the Thurible on both its sides (%d, %d)" % [excalibur_modes.size(),
+		thurible_modes.size()], excalibur_modes.size() == 2 and thurible_modes.size() == 2)
+	_check("the player commits to Blazing, to Hollow and to neither (%s)" % str(poles.keys()),
+		poles.has([true, 50]) and poles.has([true, -50]) and poles.has([false, 0]))
+	var sets: Array = CombatHarness.VERIFY_SETS
+	_check("the sets --verify plays are %s, the registry set last" % str(sets),
+		sets == ["fixed", "sampled", "registry"])
+
+
+## A name the registries hold that no fight met fails the run, and the check plays no fight: the holes
+## function is handed a made-up registry and what a made-up run saw. A card met only by a compared play
+## is met, a name nothing saw is not, a card held and never played counts against a run, and a card that
+## cannot be played does not.
+func _test_a_name_no_fight_met_fails() -> void:
+	var kinds := [["cards", "card:", ["Alpha", "Beta"]], ["relics", "relic:", ["Gamma"]],
+		["enemies", "enemy:", ["Delta"]]]
+	var seen := {"card:Alpha": true, "played:Beta": true, "relic:Gamma": true}
+	var found := CombatHarness.holes(seen, kinds)
+	var fails := CombatHarness.hole_failures(found, [])
+	_check("a registry with a name no fight met is a failure naming it (%s)" % str(fails),
+		found["enemies"] == ["Delta"] and found["cards"].is_empty() and found["relics"].is_empty()
+		and fails.size() == 1 and fails[0].contains("Delta") and fails[0].contains("enemies"))
+	seen["enemy:Delta"] = true
+	_check("once a fight has met every name nothing fails",
+		CombatHarness.hole_failures(CombatHarness.holes(seen, kinds), []).is_empty())
+	var character := CharacterPool.build_emo_hybrid()
+	var held := {"card:Strike": true, "card:Clinging Grief": true, "card:Defend": true, "played:Defend": true}
+	var never := CombatHarness.unplayed(held, character)
+	_check("a card held and never played is a failure, one played is not, and a curse that cannot be played is not (%s)" % str(never),
+		never == ["Strike"] and CombatHarness.hole_failures({}, never).size() == 1
+		and CombatHarness.hole_failures({}, []).is_empty())
 
 
 ## The fights --verify samples are the run harness's own walk, driven by a tool: one seed, player and

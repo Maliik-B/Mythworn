@@ -46,7 +46,7 @@ Two commits can only be compared if the same seed gives the same rolls, and Godo
 
 A separate model of the rules, in Python, fell out of step with the game. The harness that replaced it drives the real `CombatEngine` with no screen loaded, so its fights run on the game's own rules.
 
-The harness's player plans each turn on a forward model of the fight, a second and lighter copy of the rules. `--verify` checks that copy against the engine, before each card and before each enemy turn it can predict: about 56,000 comparisons, across 11 fixed loadouts and about 1,300 more sampled from whole runs. None of them disagree.
+The harness's player plans each turn on a forward model of the fight, a second and lighter copy of the rules. `--verify` checks that copy against the engine, before each card and before each enemy turn it can predict: about 65,000 comparisons, across 11 fixed loadouts and about 1,300 more sampled from whole runs, with a third set that puts every card, relic, title and enemy in at least one fight. None of them disagree.
 
 ### A content linter with mutation tests
 
