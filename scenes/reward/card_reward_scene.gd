@@ -228,10 +228,9 @@ func _on_skip() -> void:
 
 func _return_to_map() -> void:
 	if RunManager.pending_act_complete:
-		# Camelot act bosses with Excalibur in hand trigger the Crown decision
-		# before standard act progression. Other realms (and Camelot without
-		# Excalibur) skip straight to the act transition.
-		if RunManager.current_realm_id == &"camelot" and RunManager.has_excalibur():
+		# The run's rules say whether the crown is offered before the act's end; this screen
+		# only picks the scene that follows.
+		if RunManager.crown_is_offered():
 			SceneTransition.change_scene("res://scenes/camelot/crown_decision_scene.tscn")
 		else:
 			SceneTransition.change_scene("res://scenes/act/act_transition_scene.tscn")

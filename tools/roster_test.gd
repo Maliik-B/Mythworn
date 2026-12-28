@@ -153,6 +153,7 @@ func _ready() -> void:
 	_test_act_transition_bodies()
 	_test_end_screen_pieces()
 	_test_act_one_titles()
+	_test_crown_is_offered()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3242,6 +3243,25 @@ func _test_act_one_titles() -> void:
 	RunManager.earned_title_ids.clear()
 	_check("the demo's end makes a people's champion of one with no Excalibur and no throne left, and of no one else (%s)" % ", ".join(seen),
 		end_holds)
+
+
+## Whether the crown is offered at an act's end is the run's rule, answered with no screen loaded:
+## in Camelot for a player holding Excalibur, and not without the sword or in another realm.
+func _test_crown_is_offered() -> void:
+	print("-- The crown's offer --")
+	var saved_realm := RunManager.current_realm_id
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 18719)
+	RunManager.current_realm_id = &"camelot"
+	var camelot_bare := RunManager.crown_is_offered()
+	RunManager.add_relic(RelicPool.get_relic_by_name("Excalibur"))
+	var camelot_sword := RunManager.crown_is_offered()
+	RunManager.current_realm_id = &"yggdrasil"
+	var other_sword := RunManager.crown_is_offered()
+	RunManager.relics.clear()
+	var other_bare := RunManager.crown_is_offered()
+	RunManager.current_realm_id = saved_realm
+	_check("the crown is offered in Camelot with Excalibur in hand, not without it, and not in another realm",
+		camelot_sword and not camelot_bare and not other_sword and not other_bare)
 
 
 ## A run at the end of Camelot's first act with no title earned. The standing is written straight in,

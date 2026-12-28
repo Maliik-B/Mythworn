@@ -7,10 +7,9 @@ extends Control
 ## Phase 2 can hook governing philosophy modifiers off the same signal without
 ## restructuring this scene.
 ##
-## Triggered from card_reward_scene._return_to_map when:
-##   RunManager.pending_act_complete == true
-##   AND RunManager.has_excalibur()
-##   AND RunManager.current_realm_id == &"camelot"
+## Triggered from card_reward_scene._return_to_map when the act is complete
+## (RunManager.pending_act_complete) and RunManager.crown_is_offered(): Camelot,
+## with Excalibur in hand.
 
 
 func _ready() -> void:

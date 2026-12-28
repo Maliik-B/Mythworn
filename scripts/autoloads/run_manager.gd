@@ -1388,6 +1388,12 @@ func _check_peoples_champion(realm_id: StringName) -> void:
 	award_title(&"peoples_champion")
 
 
+## Whether the end of an act holds the crown's offer: in Camelot, for a player who holds Excalibur.
+## Any other realm, and Camelot without the sword, go straight on to the act's end.
+func crown_is_offered() -> bool:
+	return current_realm_id == &"camelot" and has_excalibur()
+
+
 ## The title the answer to Camelot's crown earns. Taking it makes the King of Camelot. Refusing it
 ## having held the people's line makes you THEIR champion specifically; otherwise it's the generic
 ## advisor path (Camelot's Champion). In Phase 2 the generic path becomes a sub-decision
