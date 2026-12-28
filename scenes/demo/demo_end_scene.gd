@@ -6,6 +6,10 @@ extends Control
 ##
 ## Visually a sibling of act_transition_scene (the beat this replaces): golden rising
 ## particles, the same stat panel, the same procedural chrome.
+##
+## The layout is in the scene file, the follow block included. The motes, the send-off text, the
+## summary rows and, once there is a Steam page, the wishlist block in the follow block's place, are
+## made here.
 
 ## The Steam store-page URL. Empty = the follow block shows instead of the wishlist block;
 ## fill this in when the Steam page is live and the wishlist button opens it via OS.shell_open.
@@ -17,6 +21,17 @@ const DISCORD_URL := "https://discord.gg/cyk9Q74pYn"
 var _particles: Array[ColorRect] = []
 var _time := 0.0
 
+@onready var _vignette: ColorRect = %Vignette
+@onready var _title: Label = %Title
+@onready var _body: Label = %Body
+@onready var _rows: VBoxContainer = %Rows
+@onready var _follow_header: Label = %FollowHeader
+@onready var _follow_row: HBoxContainer = $Margin/Content/FollowRow
+@onready var _site_button: Button = %SiteButton
+@onready var _discord_button: Button = %DiscordButton
+@onready var _play_again_button: Button = %PlayAgainButton
+@onready var _title_button: Button = %TitleButton
+
 
 func _ready() -> void:
 	# A people's champion who never pulled Excalibur earns the title here (the crown scene's
@@ -27,84 +42,30 @@ func _ready() -> void:
 		RunManager.award_title(&"peoples_champion")
 	# The demo's end is the run's end: its save goes, so the title offers no Continue.
 	RunManager.close_run()
-	_build_ui()
+	_spawn_particles()
+
+	# The title starts clear and small, and comes in.
+	_title.modulate.a = 0.0
+	_title.scale = Vector2(0.6, 0.6)
+	_title.pivot_offset = Vector2(960, 29)
+	var t = create_tween().set_parallel(true)
+	t.tween_property(_title, "modulate:a", 1.0, 0.8)
+	t.tween_property(_title, "scale", Vector2.ONE, 0.6).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+
+	_body.text = _send_off_text()
+	_build_summary(_rows)
+	if WISHLIST_URL != "":
+		_build_wishlist()
+	_site_button.pressed.connect(_on_link_pressed.bind(SITE_URL))
+	_discord_button.pressed.connect(_on_link_pressed.bind(DISCORD_URL))
+	_play_again_button.pressed.connect(_on_play_again)
+	_title_button.pressed.connect(_on_return_to_title)
 	AudioManager.play_music("victory")
 
 
 func _process(delta: float) -> void:
 	_time += delta
 	_update_particles(delta)
-
-
-func _build_ui() -> void:
-	var bg = ColorRect.new()
-	bg.color = Color(0.07, 0.06, 0.15)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-
-	var vignette = ColorRect.new()
-	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var mat = ShaderMaterial.new()
-	var shader = Shader.new()
-	shader.code = """
-shader_type canvas_item;
-void fragment() {
-	vec2 uv = UV - 0.5;
-	float dist = length(uv) * 1.4;
-	float vig = smoothstep(0.25, 1.0, dist);
-	COLOR = vec4(0.0, 0.0, 0.0, vig * 0.6);
-}
-"""
-	mat.shader = shader
-	vignette.material = mat
-	add_child(vignette)
-
-	_spawn_particles()
-
-	var margin = MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 80)
-	margin.add_theme_constant_override("margin_right", 80)
-	margin.add_theme_constant_override("margin_top", 80)
-	margin.add_theme_constant_override("margin_bottom", 80)
-	add_child(margin)
-
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 22)
-	margin.add_child(vbox)
-
-	# Title
-	var title = Label.new()
-	title.text = "The Tale Pauses Here"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 46)
-	title.add_theme_color_override("font_color", Color(0.95, 0.85, 0.3))
-	title.modulate.a = 0.0
-	title.scale = Vector2(0.6, 0.6)
-	title.pivot_offset = Vector2(960, 29)
-	vbox.add_child(title)
-	var t = create_tween().set_parallel(true)
-	t.tween_property(title, "modulate:a", 1.0, 0.8)
-	t.tween_property(title, "scale", Vector2.ONE, 0.6).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
-
-	# Send-off body
-	var desc = Label.new()
-	desc.text = _send_off_text()
-	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD
-	desc.custom_minimum_size = Vector2(900, 0)
-	desc.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	desc.add_theme_font_size_override("font_size", 18)
-	desc.add_theme_color_override("font_color", Color(0.78, 0.76, 0.68))
-	vbox.add_child(desc)
-
-	_build_summary(vbox)
-	if WISHLIST_URL != "":
-		_build_wishlist(vbox)
-	else:
-		_build_follow(vbox)
-	_build_nav(vbox)
 
 
 ## The crown-outcome vignette (reflecting the player's Act-1 Camelot choice) followed by a
@@ -169,23 +130,8 @@ func _outcome_headline() -> String:
 	return "Champion of Camelot"
 
 
-func _build_summary(vbox: VBoxContainer) -> void:
-	var panel = PanelContainer.new()
-	var style = StyleBoxFlat.new()
-	style.bg_color = Color(0.12, 0.1, 0.18, 0.8)
-	style.set_corner_radius_all(8)
-	style.content_margin_left = 30
-	style.content_margin_right = 30
-	style.content_margin_top = 16
-	style.content_margin_bottom = 16
-	panel.add_theme_stylebox_override("panel", style)
-	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	vbox.add_child(panel)
-
-	var s = VBoxContainer.new()
-	s.add_theme_constant_override("separation", 8)
-	panel.add_child(s)
-
+## The summary rows, one per figure of the run, in the panel's row holder.
+func _build_summary(s: VBoxContainer) -> void:
 	_add_stat_line(s, "Outcome", _outcome_headline(), Color(0.95, 0.85, 0.3))
 	_add_stat_line(s, "HP", "%d / %d" % [RunManager.current_hp, RunManager.max_hp], Color(0.9, 0.3, 0.3))
 	_add_stat_line(s, "Gold", str(RunManager.gold), Color(0.95, 0.85, 0.3))
@@ -233,13 +179,21 @@ func _add_stat_line(parent: VBoxContainer, label: String, value: String, color: 
 	hbox.add_child(val)
 
 
-func _build_wishlist(vbox: VBoxContainer) -> void:
+## Shown once there is a Steam page: the heading, the button and the note take the place of the
+## follow block in the file, which is hidden, so the column reads as it would with either.
+func _build_wishlist() -> void:
+	_follow_header.hide()
+	_follow_row.hide()
+	var content := _follow_header.get_parent()
+	var slot := _follow_header.get_index()
+
 	var header = Label.new()
 	header.text = "Wishlist Mythworn on Steam"
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	header.add_theme_font_size_override("font_size", 24)
 	header.add_theme_color_override("font_color", Color(0.95, 0.82, 0.4))
-	vbox.add_child(header)
+	content.add_child(header)
+	content.move_child(header, slot)
 
 	var btn := _make_button("Wishlist on Steam" if WISHLIST_URL != "" else "Wishlist: coming soon",
 		Vector2(300, 56))
@@ -247,7 +201,8 @@ func _build_wishlist(vbox: VBoxContainer) -> void:
 		btn.pressed.connect(_on_wishlist_pressed)
 	else:
 		btn.disabled = true
-	vbox.add_child(btn)
+	content.add_child(btn)
+	content.move_child(btn, slot + 1)
 
 	if WISHLIST_URL == "":
 		var note = Label.new()
@@ -255,90 +210,28 @@ func _build_wishlist(vbox: VBoxContainer) -> void:
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		note.add_theme_font_size_override("font_size", 14)
 		note.add_theme_color_override("font_color", Color(0.55, 0.53, 0.5))
-		vbox.add_child(note)
+		content.add_child(note)
+		content.move_child(note, slot + 2)
 
 
-## Shown in place of the wishlist block until a Steam page exists: the game's site and its
-## Discord, each opened in the browser (a new tab in the browser build).
-func _build_follow(vbox: VBoxContainer) -> void:
-	var header = Label.new()
-	header.text = "Follow Mythworn as it grows"
-	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	header.add_theme_font_size_override("font_size", 24)
-	header.add_theme_color_override("font_color", Color(0.95, 0.82, 0.4))
-	vbox.add_child(header)
-
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 20)
-	vbox.add_child(row)
-
-	var site := _make_button("mythworn.com", Vector2(260, 52))
-	site.pressed.connect(_on_link_pressed.bind(SITE_URL))
-	row.add_child(site)
-
-	var discord := _make_button("Join the Discord", Vector2(260, 52))
-	discord.pressed.connect(_on_link_pressed.bind(DISCORD_URL))
-	row.add_child(discord)
-
-
-func _build_nav(vbox: VBoxContainer) -> void:
-	var row = HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 20)
-	vbox.add_child(row)
-
-	var again := _make_button("Play Again")
-	again.pressed.connect(_on_play_again)
-	row.add_child(again)
-
-	var title_btn := _make_button("Return to Title")
-	title_btn.pressed.connect(_on_return_to_title)
-	row.add_child(title_btn)
-
-
-## Gold-on-dark button in the shared settings/title style, so the demo-end chrome matches the
-## rest of the menus rather than hand-rolling a one-off look.
+## A button in the style of the scene file's Play Again button, so the wishlist button, which only
+## exists once there is a Steam page, matches the rest of the menus without a second copy of the look.
 func _make_button(text: String, min_size := Vector2(220, 52)) -> Button:
 	var b = Button.new()
 	b.text = text
 	b.custom_minimum_size = min_size
-	b.add_theme_font_size_override("font_size", 20)
-	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-
-	var s = StyleBoxFlat.new()
-	s.set_corner_radius_all(10)
-	s.set_border_width_all(2)
-	s.bg_color = Color(0.18, 0.13, 0.26)
-	s.border_color = Color(0.8, 0.6, 0.25)
-	s.content_margin_left = 16
-	s.content_margin_right = 16
-	s.content_margin_top = 8
-	s.content_margin_bottom = 8
-	b.add_theme_stylebox_override("normal", s)
-
-	var h = s.duplicate()
-	h.bg_color = Color(0.26, 0.2, 0.36)
-	h.border_color = Color(1.0, 0.78, 0.3)
-	b.add_theme_stylebox_override("hover", h)
-
-	var p = s.duplicate()
-	p.bg_color = Color(0.12, 0.09, 0.18)
-	b.add_theme_stylebox_override("pressed", p)
-
-	var d = s.duplicate()
-	d.bg_color = Color(0.12, 0.1, 0.16)
-	d.border_color = Color(0.35, 0.3, 0.3)
-	b.add_theme_stylebox_override("disabled", d)
-
-	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-	b.add_theme_color_override("font_color", Color(0.9, 0.8, 0.5))
-	b.add_theme_color_override("font_hover_color", Color(1.0, 0.9, 0.6))
-	b.add_theme_color_override("font_disabled_color", Color(0.5, 0.48, 0.44))
+	b.mouse_default_cursor_shape = _play_again_button.mouse_default_cursor_shape
+	b.size_flags_horizontal = _play_again_button.size_flags_horizontal
+	b.add_theme_font_size_override("font_size", _play_again_button.get_theme_font_size("font_size"))
+	for style_name in ["normal", "hover", "pressed", "disabled", "focus"]:
+		b.add_theme_stylebox_override(style_name, _play_again_button.get_theme_stylebox(style_name))
+	for color_name in ["font_color", "font_hover_color", "font_disabled_color"]:
+		b.add_theme_color_override(color_name, _play_again_button.get_theme_color(color_name))
 	return b
 
 
+## The motes roll from the engine's generator, so they are made here. They sit just above the
+## vignette, behind the text.
 func _spawn_particles() -> void:
 	for i in 28:
 		var p = ColorRect.new()
@@ -350,6 +243,7 @@ func _spawn_particles() -> void:
 		p.set_meta("vel_y", randf_range(-15, -5))
 		p.set_meta("phase", randf_range(0, TAU))
 		add_child(p)
+		move_child(p, _vignette.get_index() + 1 + i)
 		_particles.append(p)
 
 

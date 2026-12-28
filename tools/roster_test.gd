@@ -146,6 +146,7 @@ func _ready() -> void:
 	_test_screen_proof()
 	await _test_layout_in_scene_files()
 	_test_act_transition_bodies()
+	_test_end_screen_pieces()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3020,6 +3021,12 @@ const LAYOUT_IN_SCENE := [
 		"Margin/ActBody/NextActButton", "Margin/VictoryBody", "Margin/VictoryBody/VictoryTitle",
 		"Margin/VictoryBody/VictoryText", "Margin/VictoryBody/VictoryPanel",
 		"Margin/VictoryBody/VictoryPanel/VictoryRows", "Margin/VictoryBody/NewRunButton"]},
+	{"scene": "res://scenes/demo/demo_end_scene.tscn", "added": 28, "after": "Vignette", "before": "Margin",
+		"rows": {"holder": "Margin/Content/Summary/Rows", "least": 8},
+		"named": ["Background", "Vignette", "Margin", "Margin/Content", "Margin/Content/Title", "Margin/Content/Body",
+		"Margin/Content/Summary", "Margin/Content/Summary/Rows", "Margin/Content/FollowHeader",
+		"Margin/Content/FollowRow", "Margin/Content/FollowRow/SiteButton", "Margin/Content/FollowRow/DiscordButton",
+		"Margin/Content/NavRow", "Margin/Content/NavRow/PlayAgainButton", "Margin/Content/NavRow/TitleButton"]},
 ]
 
 
@@ -3042,6 +3049,7 @@ func _test_layout_in_scene_files() -> void:
 		_check("%s holds its named nodes before it enters the tree (missing: %s)" % [path, str(absent)],
 			absent.is_empty())
 		var saved_act := RunManager.current_act
+		var saved_titles := RunManager.earned_title_ids.duplicate()
 		if entry.has("act"):
 			RunManager.current_act = entry["act"]
 		var count_before := scene.get_child_count()
@@ -3069,6 +3077,7 @@ func _test_layout_in_scene_files() -> void:
 		get_tree().root.remove_child(scene)
 		scene.free()
 		RunManager.current_act = saved_act
+		RunManager.earned_title_ids.assign(saved_titles)
 
 	var old_path := ProfileManager.path
 	var old_shake := ProfileManager.screen_shake
@@ -3133,6 +3142,49 @@ func _test_act_transition_bodies() -> void:
 	first.free()
 	RunManager.current_act = saved_act
 	RunManager.current_realm_id = saved_realm
+
+
+## What the demo's end and the game over keep in code beside their scene files. Each title starts
+## clear and small, as it did when the screen built it, and fades in. The demo's end builds the wishlist
+## block, which is not in the file, in the follow block's place and hides that block, and the wishlist
+## button is made in the look of the Play Again button the file holds, whatever the file says.
+func _test_end_screen_pieces() -> void:
+	var saved_titles := RunManager.earned_title_ids.duplicate()
+	var over: Control = load("res://scenes/game_over/game_over_scene.tscn").instantiate()
+	get_tree().root.add_child(over)
+	_check("the game over's title starts clear and at half size",
+		over._title.modulate.a == 0.0 and over._title.scale == Vector2(0.5, 0.5))
+	over.free()
+	var scene: Control = load("res://scenes/demo/demo_end_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	_check("the demo's end title starts clear and at 0.6 size",
+		scene._title.modulate.a == 0.0 and scene._title.scale == Vector2(0.6, 0.6))
+	var content: Control = scene._follow_header.get_parent()
+	var count := content.get_child_count()
+	scene._build_wishlist()
+	var shown: Array[String] = []
+	for child in content.get_children():
+		if child.visible and (child is Label or child is Button):
+			shown.append(child.text)
+	var follow_hidden: bool = not scene._follow_header.visible and not scene._follow_row.visible
+	var at_header: int = content.get_children().find(scene._follow_header)
+	var made_before: bool = content.get_child(at_header - 1) is Label and content.get_child(at_header - 2) is Button \
+		and content.get_child(at_header - 3) is Label and content.get_child(at_header - 4).name == &"Summary"
+	_check("the wishlist block is built in the follow block's place and the follow block is hidden (%s)" % str(shown),
+		content.get_child_count() == count + 3 and follow_hidden and made_before
+		and shown.has("Wishlist Mythworn on Steam") and not shown.has("Follow Mythworn as it grows"))
+	var button: Button = scene._make_button("Wishlist on Steam", Vector2(300, 56))
+	var same := true
+	for style_name in ["normal", "hover", "pressed", "disabled", "focus"]:
+		same = same and button.get_theme_stylebox(style_name) == scene._play_again_button.get_theme_stylebox(style_name)
+	for color_name in ["font_color", "font_hover_color", "font_disabled_color"]:
+		same = same and button.get_theme_color(color_name) == scene._play_again_button.get_theme_color(color_name)
+	same = same and button.get_theme_font_size("font_size") == scene._play_again_button.get_theme_font_size("font_size")
+	same = same and button.get_theme_stylebox("normal") is StyleBoxFlat
+	_check("a button made for the wishlist block has the styles, colours and size of the file's Play Again button", same)
+	button.free()
+	scene.free()
+	RunManager.earned_title_ids.assign(saved_titles)
 
 
 ## A small tree the packing helper's comparison is tried on: a root, a label with a font size override
