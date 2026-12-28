@@ -90,6 +90,14 @@ const SHOTS := [
 	{"id": "demo_end_abdicated", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
 	{"id": "demo_end_relics", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
 	{"id": "demo_end_relics_few", "scene": "res://scenes/demo/demo_end_scene.tscn", "hold": 180},
+	{"id": "card_reward_bare", "scene": "res://scenes/reward/card_reward_scene.tscn", "hold": 120},
+	{"id": "card_reward_boss", "scene": "res://scenes/reward/card_reward_scene.tscn", "hold": 120},
+	{"id": "card_reward_four", "scene": "res://scenes/reward/card_reward_scene.tscn", "hold": 120},
+	{"id": "relic_reward_bare", "scene": "res://scenes/reward/relic_reward_scene.tscn", "hold": 120},
+	{"id": "relic_reward_long", "scene": "res://scenes/reward/relic_reward_scene.tscn", "hold": 120},
+	{"id": "relic_reward_boss", "scene": "res://scenes/reward/relic_reward_scene.tscn", "hold": 120},
+	{"id": "relic_reward_none", "scene": "res://scenes/reward/relic_reward_scene.tscn", "hold": 120},
+	{"id": "crown_decision_champion", "scene": "res://scenes/camelot/crown_decision_scene.tscn", "hold": 120},
 ]
 
 ## Where each group of SHOTS starts. A picture's frame slot follows from its group, size and place in
@@ -501,6 +509,18 @@ func _many_relics(count := 11) -> void:
 			RunManager.add_relic(relic)
 
 
+## The first `count` relics of the reward pool, so a line that lists what is carried runs past the
+## screen's width and wraps. The run's own relic is left as it is.
+func _pool_relics(count: int) -> void:
+	var taken := 0
+	for relic in RelicPool._build_pool():
+		if taken >= count:
+			break
+		if relic.relic_name != "Crimson Ink":
+			RunManager.add_relic(relic)
+			taken += 1
+
+
 ## Sets the run state a picture is drawn in, before its screen is made. A screen that needs none
 ## (the splash, the settings, the character select, the plain title) gets a run that is not on.
 func _prepare(id: String) -> void:
@@ -624,6 +644,41 @@ func _prepare(id: String) -> void:
 			# A relic list long enough to widen the panel and short enough to fit the screen.
 			_midrun()
 			_many_relics(3)
+		"card_reward_bare":
+			# A fight that paid nothing: the gold line is left out.
+			_midrun()
+		"card_reward_boss":
+			# A boss's offer, which asks for a rare and sends the run on to the crown or the act's end.
+			_midrun()
+			RunManager.pending_act_complete = true
+			RunManager.pending_gold_reward = 120
+		"card_reward_four":
+			# The Gracious worn: a fourth card in the row.
+			_midrun()
+			RunManager.pending_gold_reward = 31
+			RunManager.earned_title_ids.assign([&"the_gracious"])
+			RunManager.equip_title(0, &"the_gracious")
+		"relic_reward_bare":
+			# Nothing carried: the line that lists what is owned is left out.
+			_midrun()
+			RunManager.relics.clear()
+		"relic_reward_long":
+			# More carried than a line holds: the list wraps.
+			_midrun()
+			_pool_relics(19)
+		"relic_reward_boss":
+			_midrun()
+			RunManager.pending_relic_is_boss = true
+		"relic_reward_none":
+			# Every boss relic carried, so there is nothing to offer and the subtitle says so.
+			_midrun()
+			RunManager.pending_relic_is_boss = true
+			for relic_name in ["Sanguine Tome", "The Index", "Rubric", "Flourish"]:
+				RunManager.add_relic(RelicPool.get_relic_by_name(relic_name))
+		"crown_decision_champion":
+			# The people got to the player first: the crown's longer text and its other refusal.
+			_midrun()
+			RunManager.set_realm_standing(&"camelot", RunManager.PEOPLES_CHAMPION_THRESHOLD + 5)
 		_:
 			push_error("SCREEN PROOF: no state is set for %s" % id)
 
