@@ -3090,6 +3090,20 @@ const LAYOUT_IN_SCENE := [
 		"Margin/Column/ButtonRow/RefusePanel", "Margin/Column/ButtonRow/RefusePanel/RefuseBox",
 		"Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseTitle",
 		"Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseText"]},
+	{"scene": "res://scenes/title/title_screen.tscn", "added": 30, "after": "Vignette", "before": "Center",
+		"named": ["Background", "Vignette", "Center", "Center/Content", "Center/Content/Title",
+		"Center/Content/Subtitle", "Center/Content/SubtitleGap", "Center/Content/Tagline",
+		"Center/Content/ButtonGap", "Center/Content/ContinueButton", "Center/Content/StandPanel",
+		"Center/Content/StandPanel/StandFrame/StandRow/Sigil",
+		"Center/Content/StandPanel/StandFrame/StandRow/StandLines/RealmLabel",
+		"Center/Content/StandPanel/StandFrame/StandRow/StandLines/PlaceLabel",
+		"Center/Content/StandPanel/StandFrame/StandRow/StandLines/StandState/HpLabel",
+		"Center/Content/StandPanel/StandFrame/StandRow/StandLines/StandState/GoldLabel",
+		"Center/Content/StandPanel/StandFrame/StandRow/StandLines/RunLabel", "Center/Content/NoticeLabel",
+		"Center/Content/BeginButton", "Center/Content/SettingsButton", "Center/Content/StorageLabel",
+		"Confirm", "Confirm/Dim", "Confirm/ConfirmCenter/ConfirmFrame/ConfirmBox/ConfirmLine",
+		"Confirm/ConfirmCenter/ConfirmFrame/ConfirmBox/ConfirmRow/ConfirmBegin",
+		"Confirm/ConfirmCenter/ConfirmFrame/ConfirmBox/ConfirmRow/ConfirmBack", "VersionLabel"]},
 ]
 
 
@@ -10066,6 +10080,7 @@ func _test_run_save() -> void:
 	_test_run_save_refusals()
 	await _test_run_save_ends()
 	await _test_title_continue()
+	await _test_title_shows_what_applies()
 	_test_pause_save_and_quit()
 	await _test_failed_save_reported()
 	_test_save_fault_reasons()
@@ -10727,6 +10742,68 @@ run={}
 	_check("a browser that keeps nothing gets the title's line, and only that browser",
 		t.storage_line(true, false) == t.BROWSER_KEEPS_NOTHING and t.storage_line(true, true) == ""
 		and t.storage_line(false, false) == "")
+
+
+## The title's scene file holds the nodes that come and go, hidden, and everything at full strength. Opened
+## with a run saved it shows Continue and the report; with a save it refuses, the refusal in Continue's
+## place; with nothing saved, neither; and in each the entrance begins with the text clear.
+func _test_title_shows_what_applies() -> void:
+	var base := "Center/Content/"
+	var comes_and_goes := [base + "ContinueButton", base + "StandPanel", base + "NoticeLabel", base + "StorageLabel"]
+	var file: Control = load("res://scenes/title/title_screen.tscn").instantiate()
+	var hidden := true
+	for node_path in comes_and_goes:
+		hidden = hidden and not file.get_node(node_path).visible
+	_check("the title's file holds Continue, its report, the refusal and the browser's line hidden, and its confirm question",
+		hidden and not file.get_node("Confirm").visible and file.get_node(base + "BeginButton").visible
+		and file.get_node(base + "SettingsButton").visible)
+	_check("the title's file shows its text and buttons at full strength",
+		file.get_node(base + "Title").modulate.a == 1.0 and file.get_node(base + "BeginButton").modulate.a == 1.0
+		and file.get_node(base + "StandPanel").modulate.a == 1.0)
+	file.free()
+
+	_run_with_everything()
+	RunManager.save_run()
+	RunManager.leave_run()
+	var title := _open_title()
+	var shown := _title_shows(title, comes_and_goes)
+	_check("with a run saved, the title shows Continue and its report and neither line (%s)" % str(shown),
+		shown == [true, true, false, false] and title._continue_btn == title.get_node(comes_and_goes[0])
+		and title._stand_panel == title.get_node(comes_and_goes[1]) and title._notice_label == null
+		and not title._confirm.visible)
+	_check("the title's text begins its entrance clear, and the report's words come from the save",
+		title.get_node(base + "Title").modulate.a == 0.0 and title._stand_panel.modulate.a == 0.0
+		and title.get_node(base + "BeginButton").modulate.a == 0.0
+		and title._realm_label.text == RealmRegistry.get_realm(&"camelot").display_name)
+	title.queue_free()
+	await get_tree().process_frame
+
+	_write_test_file("{{{ not a save")
+	title = _open_title()
+	shown = _title_shows(title, comes_and_goes)
+	_check("with a save it cannot read, the title shows the refusal in Continue's place (%s)" % str(shown),
+		shown == [false, false, true, false] and title._continue_btn == null and title._stand_panel == null
+		and title._notice_label == title.get_node(comes_and_goes[2])
+		and title._notice_label.text == title_script().REFUSED_CORRUPT)
+	title.queue_free()
+	await get_tree().process_frame
+
+	RunSave.erase()
+	title = _open_title()
+	shown = _title_shows(title, comes_and_goes)
+	_check("with nothing saved, the title shows Begin and Settings alone (%s)" % str(shown),
+		shown == [false, false, false, false] and title._continue_btn == null and title._stand_panel == null
+		and title._notice_label == null and title.get_node(base + "BeginButton").visible)
+	title.queue_free()
+	await get_tree().process_frame
+
+
+## Whether each of the title's nodes shows, in the order given.
+func _title_shows(title: Node, paths: Array) -> Array:
+	var out := []
+	for node_path in paths:
+		out.append((title.get_node(node_path) as CanvasItem).visible)
+	return out
 
 
 func title_script() -> GDScript:
