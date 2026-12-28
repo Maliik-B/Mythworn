@@ -3,22 +3,19 @@ extends Control
 ## choice set whose consequence (a RealmConfig) applies before handing off to the next
 ## scene. Content-agnostic plumbing: the realm-entry VN and the Fable send-off both feed
 ## it a VNData via RunManager.pending_vn. See VNData.
+##
+## The layout is in the scene file, the box the choices go into included, empty and hidden. What a
+## segment says, and its choices, are set here.
 
-# The running head: a setting beat's place and time, set above the panel in the card title's face.
-const HEAD_FONT_SIZE := 40
-const HEAD_COLOR := Color(0.88, 0.76, 0.48)
-const HEAD_RULE_LENGTH := 150.0
+# A new place fades in over the old one in this many seconds.
 const HEAD_FADE := 0.35
-const PANEL_HEIGHT := 260.0
 # An option's trade, set under its label in the summaries' gold, wrapped at this width.
 const DETAIL_COLOR := Color(0.9, 0.8, 0.4)
 const DETAIL_FONT_SIZE := 16
 const DETAIL_WIDTH := 1300.0
-# The mark that passes the rest of the scene, set in the click prompt's ink at the panel's corner, and
-# the key that does the same. Both act on release, and neither shows where there is nothing left to pass.
+# The key that passes the rest of the scene, as the mark at the panel's corner does. Both act on release,
+# and neither shows where there is nothing left to pass.
 const SKIP_KEY := KEY_TAB
-const SKIP_INK := Color(1, 1, 1, 0.5)
-const SKIP_INK_HOVER := Color(1, 1, 1, 0.85)
 
 var _vn: VNData
 var _next_scene: String = "res://scenes/map/map_scene.tscn"
@@ -26,14 +23,24 @@ var _beat_index: int = 0
 var _at_choices: bool = false
 var _finishing: bool = false
 
-var _speaker_label: Label
-var _text_label: RichTextLabel
-var _prompt_label: Label
-var _skip_btn: Button
 var _skip_key_down := false
-var _choices_box: VBoxContainer
-var _head: Control
-var _head_label: Label
+
+## The running head over the dialogue panel, in the card title's face with a fine rule either side. The
+## stack it sits in grows upward from the bottom of the screen, so a panel that grows (options with their
+## trade set under them) pushes the head up instead of running under it. It is hidden until a segment names
+## its place.
+@onready var _head: Control = %Head
+@onready var _head_label: Label = %HeadLabel
+@onready var _speaker_label: Label = %SpeakerLabel
+@onready var _text_label: RichTextLabel = %TextLabel
+@onready var _prompt_label: Label = %PromptLabel
+## The prompt and the skip mark share the panel's bottom row. The mark has a slot of its own, as wide as the
+## mark, so the prompt keeps its place whether the mark shows or not. The mark takes no focus, so the accept
+## key never presses it, and a press dragged off it passes nothing.
+@onready var _skip_slot: Control = %SkipSlot
+@onready var _skip_btn: Button = %SkipButton
+## Empty and hidden until a segment offers choices.
+@onready var _choices_box: VBoxContainer = %ChoicesBox
 
 
 func _ready() -> void:
@@ -43,123 +50,11 @@ func _ready() -> void:
 	RunManager.pending_vn = null
 	if _vn == null or _vn.beats.is_empty():
 		_vn = _fallback_vn()  # direct-launch debug so the scene renders standalone
-	_build_ui()
-	_show_beat(0)
-
-
-func _build_ui() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-
-	var bg := ColorRect.new()
-	bg.color = Color(0.04, 0.03, 0.06, 1.0)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
-
-	# The running head over the dialogue panel, stacked up from the bottom of the screen, so a panel
-	# that grows (options with their trade set under them) pushes the head up instead of running under
-	# it. The head sits centred with a fine rule either side, hidden until a segment names its place.
-	var stack := VBoxContainer.new()
-	stack.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	stack.offset_left = 120
-	stack.offset_right = -120
-	stack.offset_top = -80
-	stack.offset_bottom = -80
-	stack.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	stack.add_theme_constant_override("separation", 14)
-	stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(stack)
-	_head = CenterContainer.new()
-	_head.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_head.visible = false
-	stack.add_child(_head)
-	var head_row := HBoxContainer.new()
-	head_row.add_theme_constant_override("separation", 28)
-	head_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_head.add_child(head_row)
-	head_row.add_child(_head_rule())
-	_head_label = Label.new()
-	_head_label.add_theme_font_override("font", load(CardFace.TITLE_FONT_PATH))
-	_head_label.add_theme_font_size_override("font_size", HEAD_FONT_SIZE)
-	_head_label.add_theme_color_override("font_color", HEAD_COLOR)
-	head_row.add_child(_head_label)
-	head_row.add_child(_head_rule())
-
-	# Dialogue panel across the lower third.
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size.y = PANEL_HEIGHT
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.10, 0.09, 0.14, 0.96)
-	style.set_border_width_all(2)
-	style.border_color = Color(0.85, 0.72, 0.35, 0.8)
-	style.set_corner_radius_all(8)
-	style.set_content_margin_all(24)
-	panel.add_theme_stylebox_override("panel", style)
-	stack.add_child(panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	panel.add_child(vbox)
-
-	_speaker_label = Label.new()
-	_speaker_label.add_theme_font_size_override("font_size", 24)
-	vbox.add_child(_speaker_label)
-
-	_text_label = RichTextLabel.new()
-	_text_label.bbcode_enabled = true
-	_text_label.fit_content = true
-	_text_label.scroll_active = false
-	_text_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_text_label.custom_minimum_size = Vector2(0, 110)
-	_text_label.add_theme_font_size_override("normal_font_size", 20)
-	vbox.add_child(_text_label)
-
-	# The prompt and the skip mark share the panel's bottom row. The mark has a slot of its own, so the
-	# prompt keeps its place whether the mark shows or not.
-	var prompt_row := HBoxContainer.new()
-	prompt_row.add_theme_constant_override("separation", 24)
-	vbox.add_child(prompt_row)
-	_prompt_label = Label.new()
-	_prompt_label.text = "▸  click to continue"
-	_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_prompt_label.modulate = Color(1, 1, 1, 0.5)
-	_prompt_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	prompt_row.add_child(_prompt_label)
-	prompt_row.add_child(_build_skip_mark())
-
-	_choices_box = VBoxContainer.new()
-	_choices_box.add_theme_constant_override("separation", 8)
-	_choices_box.visible = false
-	vbox.add_child(_choices_box)
-
-
-## The skip mark: a flat button in the prompt's ink, in a slot as wide as the mark, so hiding it moves nothing.
-## It takes no focus, so the accept key never presses it, and a press dragged off it passes nothing.
-func _build_skip_mark() -> Control:
-	_skip_btn = Button.new()
+	# The mark names the key that passes the scene, and its slot is as wide as the mark.
 	_skip_btn.text = "▸▸  skip scene (%s)" % OS.get_keycode_string(SKIP_KEY)
-	_skip_btn.flat = true
-	_skip_btn.focus_mode = Control.FOCUS_NONE
-	_skip_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_skip_btn.add_theme_color_override("font_color", SKIP_INK)
-	_skip_btn.add_theme_color_override("font_hover_color", SKIP_INK_HOVER)
-	_skip_btn.add_theme_color_override("font_pressed_color", SKIP_INK_HOVER)
-	_skip_btn.add_theme_color_override("font_focus_color", SKIP_INK)
+	_skip_slot.custom_minimum_size = _skip_btn.get_minimum_size()
 	_skip_btn.pressed.connect(_skip)
-	var slot := Control.new()
-	slot.custom_minimum_size = _skip_btn.get_minimum_size()
-	slot.add_child(_skip_btn)
-	_skip_btn.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	return slot
-
-
-func _head_rule() -> ColorRect:
-	var rule := ColorRect.new()
-	rule.color = Color(HEAD_COLOR, 0.55)
-	rule.custom_minimum_size = Vector2(HEAD_RULE_LENGTH, 1.5)
-	rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return rule
+	_show_beat(0)
 
 
 ## A new place fades in over the old one; the same place named again changes nothing.

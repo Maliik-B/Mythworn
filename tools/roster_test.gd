@@ -110,6 +110,7 @@ func _ready() -> void:
 	await _test_character_select_fills_its_row()
 	await _test_entry_trade()
 	await _test_vn_skip()
+	await _test_vn_scene_fills_its_file()
 	_test_boss_reward()
 	await _test_frozen_skips()
 	await _test_chilled_freeze()
@@ -2645,6 +2646,55 @@ func _test_vn_skip() -> void:
 	RunManager.pending_vn = null
 
 
+## The story scene's file holds its choices box empty and hidden and its head hidden, and its mark and its
+## slot as the script sets them. A segment that names a place shows the head; one that does not leaves it
+## hidden; offering choices fills the box and shows it; and a scene with nothing pending shows its own lines.
+func _test_vn_scene_fills_its_file() -> void:
+	var stack := "Stack/"
+	var box := stack + "Panel/PanelBox/"
+	var file: Control = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	_check("the story scene's file holds its choices box empty and hidden, its head hidden, and its head at full strength",
+		file.get_node(box + "ChoicesBox").get_child_count() == 0 and not file.get_node(box + "ChoicesBox").visible
+		and not file.get_node(stack + "Head").visible and file.get_node(stack + "Head").modulate.a == 1.0)
+	file.free()
+
+	RunManager.pending_vn = VNPool.build_camelot_entry()
+	var scene: Control = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	_check("a segment that names no place leaves the head hidden, and opens on its first line with the choices box empty",
+		not scene._head.visible and not scene._choices_box.visible and scene._choices_box.get_child_count() == 0
+		and scene._text_label.text.begins_with("Camelot rises ahead") and not scene._speaker_label.visible
+		and scene._skip_btn.text == "▸▸  skip scene (%s)" % OS.get_keycode_string(scene.SKIP_KEY)
+		and scene._skip_btn.get_parent().custom_minimum_size == scene._skip_btn.get_minimum_size())
+	scene._skip()
+	await get_tree().process_frame
+	_check("the choices fill the box and show it", scene._choices_box.visible
+		and scene._choices_box.get_child_count() == 2)
+	scene.queue_free()
+	await get_tree().process_frame
+
+	RunManager.pending_vn = VNPool.build_sendoff(CharacterPool.build_emo_hybrid())
+	scene = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	_check("a segment that names its place shows the head, clear at first and fading in",
+		scene._head.visible and scene._head_label.text == "The Fable office, before deployment"
+		and scene._head.modulate.a < 1.0 and not scene._choices_box.visible)
+	scene.queue_free()
+	await get_tree().process_frame
+
+	RunManager.pending_vn = null
+	scene = load("res://scenes/vn/vn_scene.tscn").instantiate()
+	get_tree().root.add_child(scene)
+	await get_tree().process_frame
+	_check("a scene with nothing pending shows its own first line, with its speaker",
+		scene._speaker_label.visible and scene._speaker_label.text == "Bram" and not scene._head.visible
+		and scene._text_label.text.begins_with("Filled it with everything"))
+	scene.queue_free()
+	await get_tree().process_frame
+
+
 ## The master mute: it is a saved setting, it silences the master bus and leaves the Music and SFX
 ## volumes as they were, unmuting restores them, and the key toggles it from any scene. Both settings
 ## screens start from it and follow it.
@@ -3137,6 +3187,11 @@ const LAYOUT_IN_SCENE := [
 		"named": ["Background", "Vignette", "Margin", "Margin/Column", "Margin/Column/Title",
 		"Margin/Column/Subtitle", "Margin/Column/TitleGap", "Margin/Column/CardCenter",
 		"Margin/Column/CardCenter/CardRow", "Margin/Column/ButtonGap", "Margin/Column/BackButton"]},
+	{"scene": "res://scenes/vn/vn_scene.tscn", "added": 0, "after": "", "before": "",
+		"named": ["Background", "Stack", "Stack/Head", "Stack/Head/HeadRow/HeadLabel", "Stack/Panel",
+		"Stack/Panel/PanelBox/SpeakerLabel", "Stack/Panel/PanelBox/TextLabel",
+		"Stack/Panel/PanelBox/PromptRow/PromptLabel", "Stack/Panel/PanelBox/PromptRow/SkipSlot",
+		"Stack/Panel/PanelBox/PromptRow/SkipSlot/SkipButton", "Stack/Panel/PanelBox/ChoicesBox"]},
 ]
 
 
