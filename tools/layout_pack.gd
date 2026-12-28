@@ -4,8 +4,9 @@ extends Node
 ## Run (headless is fine):
 ##   godot --headless --path . res://tools/layout_pack.tscn --quit-after 600 -- --scene=<res://...tscn> --list
 ##   godot --headless --path . res://tools/layout_pack.tscn --quit-after 600 -- --scene=<res://...tscn> --names=<file> --out=<res://...tscn> [--verify]
-## `--list` makes the screen and prints every node its script built, as a child-index path from the
-## root (`13/0/1`), its class and its text. The names file then says what each is, one per line:
+## Either takes `--state=<picture id>` (below). `--list` makes the screen and prints every node its
+## script built, as a child-index path from the root (`13/0/1`), its class and its text. The names
+## file then says what each is, one per line:
 ##   0 = Background        a node, by its path, and the name it has in the scene file
 ##   13/0/1 = %Subtitle    a leading % makes it a unique name, reached as `%Subtitle`
 ##   1-12 = skip           a range of siblings (the last number of the path) left to the code
@@ -15,6 +16,22 @@ extends Node
 ## `--out` writes the scene (give a scratch path first and read it). `--verify` then loads the
 ## written file without entering the tree and compares it with the built screen, node by node,
 ## property by property.
+##
+## The helper sees only what the script built in the run it finds, so a line the script builds only
+## sometimes (a gold line that needs gold, a list that needs relics) is missing unless the run is in
+## the state that builds it. `--state=<picture id>` puts the run in the state tools/screen_proof.gd
+## draws that picture in (its own `_reset_world` and `_prepare` run before the screen is made, and its
+## `_use` after the screen enters the tree, before the nodes are named), so a screen is listed, packed
+## and checked as that picture shows it. The file then holds that state's words, and whether each node
+## shows, so the script sets again whatever the run decides. Without `--scene` the picture's own scene
+## is used. The save
+## and the profile are pointed at files of the tool's own, as the proof does, and removed after. An
+## id the proof does not draw, or one that is an overlay and not a screen, says so and exits 1.
+##
+## A line break inside a string of a `[node]` block is written as the escape `\n`. The engine writes
+## it as the break itself, a Windows checkout turns that into CRLF, the string then holds a carriage
+## return, and the text sits a fraction of a pixel off. A shader's code in a `[sub_resource]` is left as
+## the engine wrote it, readable, since the shader compiler reads either line end.
 ##
 ## What the file written holds, so it needs no repair by hand:
 ##  - The root's node block and the lines that declare the resources it uses are the scene's own,
@@ -48,8 +65,12 @@ extends Node
 ## which the file holds as the value it had when the screen was built, and the place of a skipped
 ## node among its siblings, which the script restores with `move_child`.
 
+## Where a state keeps the save and the profile it is built on, when the run has no folder of its own.
+const STATE_DIR := "user://layout_pack_state"
+
 var _names := {}    # child-index path -> the name it is given
 var _skips := []    # [parent path, first index, last index]
+var _proof: Node    # the picture proof, borrowed for `--state`
 
 
 func _ready() -> void:
@@ -60,9 +81,12 @@ func _ready() -> void:
 	var list := false
 	var verify := false
 	var check := ""
+	var state := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--scene="):
 			scene_path = arg.substr(8)
+		elif arg.begins_with("--state="):
+			state = arg.substr(8)
 		elif arg.begins_with("--names="):
 			names_file = arg.substr(8)
 		elif arg.begins_with("--out="):
@@ -73,21 +97,44 @@ func _ready() -> void:
 			verify = true
 		elif arg.begins_with("--check="):
 			check = arg.substr(8)
+	if state != "":
+		if not state in state_ids():
+			print("LAYOUT PACK: the picture proof draws no picture named %s. Its pictures: %s" % [state, ", ".join(state_ids())])
+			get_tree().quit(1)
+			return
+		if state_scene(state) == "":
+			print("LAYOUT PACK: %s is an overlay in the picture proof, not a screen." % state)
+			get_tree().quit(1)
+			return
+		if scene_path == "":
+			scene_path = state_scene(state)
+		_proof = (load("res://tools/screen_proof.gd") as GDScript).new()
+		if not _proof.lend(STATE_DIR):
+			print("LAYOUT PACK: could not make a folder for the state's own save and profile.")
+			_proof.free()
+			_proof = null
+			get_tree().quit(1)
+			return
+		add_child(_proof)  # in the tree, its clock is held and its waits work
+		_proof._reset_world()
+		_proof._prepare(state)
 	var packed := load(scene_path) as PackedScene
 	if packed == null:
 		print("LAYOUT PACK: no scene at %s" % scene_path)
-		get_tree().quit(1)
+		_quit(1)
 		return
 	var original := FileAccess.get_file_as_string(scene_path)
 	var root := packed.instantiate()
 	get_tree().root.add_child(root)
+	if _proof != null:
+		await _proof._use(state, root)
 	if list:
 		_list(root, "")
-		get_tree().quit(0)
+		_quit(0)
 		return
 	if names_file == "" or (out == "" and check == "") or not _read_names(names_file):
 		print("LAYOUT PACK: give --names=<file> and --out=<scene> or --check=<scene>, or --list.")
-		get_tree().quit(1)
+		_quit(1)
 		return
 	var unnamed: Array[String] = []
 	_name_nodes(root, "", root, unnamed)
@@ -95,25 +142,109 @@ func _ready() -> void:
 		print("LAYOUT PACK: these nodes are neither named nor skipped:")
 		for line in unnamed:
 			print("  " + line)
-		get_tree().quit(1)
+		_quit(1)
 		return
 	_set_layout_modes(root, root)
 	if check != "":
-		get_tree().quit(0 if _verify_file(root, check) else 1)
+		_quit(0 if _verify_file(root, check) else 1)
 		return
 	root.scene_file_path = ""
 	var result := PackedScene.new()
 	var ok := result.pack(root) == OK and ResourceSaver.save(result, out) == OK
 	if not ok:
 		print("LAYOUT PACK: could not write %s" % out)
-		get_tree().quit(1)
+		_quit(1)
 		return
 	_keep_original(out, original)
 	print("LAYOUT PACK: wrote %s (%d nodes)" % [out, _count(root, root)])
 	if verify:
-		get_tree().quit(0 if _verify_file(root, out) else 1)
+		_quit(0 if _verify_file(root, out) else 1)
 		return
-	get_tree().quit(0)
+	_quit(0)
+
+
+## Ends the run. A state's save and profile files, which are the tool's own, are removed first.
+func _quit(code: int) -> void:
+	if _proof != null:
+		_proof._clear_held_files()
+		DirAccess.remove_absolute(STATE_DIR)  # only if it is empty
+	get_tree().quit(code)
+
+
+## The picture ids the picture proof draws, in its own order: the states `--state` takes.
+static func state_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for shot in _proof_shots():
+		ids.append(shot["id"])
+	return ids
+
+
+## The scene a picture is of, or "" for an id the proof does not draw and for an overlay (the pause
+## menu and the title's popup are layers over a screen, not screens).
+static func state_scene(id: String) -> String:
+	for shot in _proof_shots():
+		if shot["id"] == id:
+			return "" if shot.get("kind", "screen") != "screen" else shot["scene"]
+	return ""
+
+
+static func _proof_shots() -> Array:
+	return (load("res://tools/screen_proof.gd") as GDScript).get_script_constant_map()["SHOTS"]
+
+
+## A scene's text with each line break inside a string of a `[node]` block written as the escape `\n`.
+## The engine writes the break itself, a Windows checkout turns it into CRLF, and the string then
+## holds a carriage return. A line break in any other block (a shader's code in a `[sub_resource]`) is
+## left as it is. The text is read as the engine reads it: a string runs from a quote to the next
+## quote that no backslash escapes, and a backslash before a backslash escapes nothing.
+static func escape_line_breaks(text: String) -> String:
+	var found: Array[String] = []
+	return _walk_strings(text, true, found)
+
+
+## The nodes, as `parent/name`, whose strings hold a line break written as the break itself, in the order the
+## scene file has them. Empty for a scene that `escape_line_breaks` would leave as it is.
+static func raw_line_breaks(text: String) -> Array[String]:
+	var found: Array[String] = []
+	_walk_strings(text, false, found)
+	return found
+
+
+## Reads a scene's text line by line, remembering whether a string is open at each line end and in
+## which block, and returns the text with the breaks of an open string in a `[node]` block escaped
+## (when `escape`). `found` gets the node each such break is in.
+static func _walk_strings(text: String, escape: bool, found: Array[String]) -> String:
+	var lines := text.split("\n")
+	var out := PackedStringArray()
+	var in_string := false
+	var in_node := false
+	var node_path := ""
+	for i in lines.size():
+		var line: String = lines[i]
+		if not in_string and line.begins_with("["):
+			in_node = line.begins_with("[node ")
+			var parent := _attr(line, "parent")
+			node_path = _attr(line, "name") if parent in ["", "."] else parent + "/" + _attr(line, "name")
+		var at := line.find("\"")
+		while at >= 0:
+			if in_string:
+				var slashes := 0
+				while at - slashes - 1 >= 0 and line[at - slashes - 1] == "\\":
+					slashes += 1
+				if slashes % 2 == 0:
+					in_string = false
+			else:
+				in_string = true
+			at = line.find("\"", at + 1)
+		var last := i == lines.size() - 1
+		if in_string and in_node and not last:
+			if not node_path in found:
+				found.append(node_path)
+			if escape:
+				out.append(line.trim_suffix("\r") + "\\n")
+				continue
+		out.append(line if last else line + "\n")
+	return "".join(out)
 
 
 ## Loads a scene file without entering the tree and compares it with the built screen (whose kept
@@ -217,14 +348,15 @@ func _anchored(c: Control) -> bool:
 
 ## Puts back what the engine rewrote: the root's node block and the lines that declare the
 ## resources, with their ids and uids, are the original's, and a header uid the file lacked is left
-## off. What stays the engine's is `load_steps` and the sub-resources.
+## off. What stays the engine's is `load_steps` and the sub-resources. A line break inside a node's
+## string is then written as an escape.
 func _keep_original(out: String, original: String) -> void:
 	var text := FileAccess.get_file_as_string(out)
 	var head := text.split("\n")[0]
 	if not original.split("\n")[0].contains("uid=") and head.contains(" uid=\""):
 		var from := head.find(" uid=\"")
 		text = head.substr(0, from) + head.substr(head.find("\"", from + 6) + 1) + text.substr(head.length())
-	text = without_child_presets(restore_root(text, original))
+	text = escape_line_breaks(without_child_presets(restore_root(text, original)))
 	var file := FileAccess.open(out, FileAccess.WRITE)
 	file.store_string(text)
 

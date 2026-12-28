@@ -13,6 +13,12 @@ extends Node
 ##   godot --path . --fixed-fps 60 --log-file <log> res://tools/screen_proof.tscn --quit-after 60000 -- --out=<folder>
 ## `--only=splash,title` draws just those pictures (every state of a screen is named
 ## `<screen>[_<state>]`, so `--only=map` takes every map state, `--only=map_court` one).
+## `--quick` draws each picture as soon as the one before it is done, instead of waiting for the
+## picture's own frame slot (see below), so two pictures take seconds, not minutes. Use it to look at
+## a screen while it is being moved. A picture whose shader moves (the map's water, the shaft) reads
+## the engine's frame count, which is then not the full run's, so it may differ from a full run's by
+## a few pixels; every other picture is the same. A comparison that must read exactly 0 is a full run
+## against a full run. The run prints one line saying it was quick.
 ## Each picture is written twice, as `<name>_1920x1080.png` and `<name>_1280x720.png`. The game lays
 ## out in a virtual 1920x1080 stretched to its window (project.godot: 1920x1080, canvas_items), so the
 ## 1280x720 picture is a SubViewport of 1280x720 whose `size_2d_override` is 1920x1080 with
@@ -38,6 +44,9 @@ extends Node
 ## are drawn over the map.
 ## Nothing is read from the player's save or profile: both are pointed at files of their own in the
 ## run's dev folder and removed at the end.
+## tools/layout_pack.gd borrows this script (`--state=<picture id>`): it makes one of these and calls
+## `lend` before adding it to the tree, then puts the run in a picture's state with `_reset_world`
+## and `_prepare` and finishes the screen with `_use`, so a screen is packed in the state it is drawn in.
 
 ## The screens drawn: id (`<screen>[_<state>]`), scene, how many frames to hold after the screen
 ## enters the tree, and what the picture is of. `kind` "screen" is a scene drawn whole; "overlay" is
@@ -125,10 +134,14 @@ var _elapsed_ms := RUN_ELAPSED_MS
 var _bad_step := 0
 var _held_files: Array[String] = []
 var _character: CharacterData
+var _quick := false
+var _lent := false  # borrowed by another tool: it draws and diffs nothing
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if _lent:
+		return
 	var diff_a := ""
 	var diff_b := ""
 	for arg in OS.get_cmdline_user_args():
@@ -140,6 +153,8 @@ func _ready() -> void:
 			_out = arg.substr(6)
 		elif arg.begins_with("--only="):
 			_only = arg.substr(7).split(",", false)
+		elif arg == "--quick":
+			_quick = true
 	if diff_a != "" or diff_b != "":
 		var same := _diff_folders(diff_a, diff_b)
 		get_tree().quit(0 if same else 1)
@@ -265,19 +280,12 @@ func _run() -> void:
 		get_tree().quit(1)
 		return
 	_bad_step = 0
-	var dev := RunSave.runtime_dev_dir()
-	if dev == "":
+	if not _own_files():
 		print("SCREEN PROOF: this run would use the player's own save and profile; run it from a worktree or as a scene of its own.")
 		get_tree().quit(1)
 		return
-	# A save and a profile of its own, so the player's are never read or written.
-	RunSave.path = dev + "/screen_proof_run.cfg"
-	ProfileManager.path = dev + "/screen_proof_profile.cfg"
-	_held_files = [RunSave.path, RunSave.path + ".tmp", ProfileManager.path]
-	_clear_held_files()
-	AudioManager.enabled = false
-	AudioManager.stop_music()
-	_character = CharacterPool.build_emo_hybrid()
+	if _quick:
+		print("SCREEN PROOF: a quick run, each picture drawn as soon as the one before is done; a moving shader may differ from a full run's (see the header).")
 	_host_window()
 	_out = _out if _out.begins_with("user://") else ProjectSettings.globalize_path(_out)
 	DirAccess.make_dir_recursive_absolute(_out)
@@ -310,6 +318,34 @@ func _run() -> void:
 	if _bad_step > 0:
 		print("SCREEN PROOF WARNING: %d frames did not step by 1/60 s; the pictures may not repeat." % _bad_step)
 	get_tree().quit(0)
+
+
+## Points the save and the profile at files of the run's own, so the player's are never read or
+## written, and readies what every picture needs: sound off, the keeper the runs start with. False
+## when the run has no folder of its own to keep them in and `fallback` (a folder) is not given.
+func _own_files(fallback := "") -> bool:
+	var dev := RunSave.runtime_dev_dir()
+	if dev == "":
+		dev = fallback
+	if dev == "":
+		return false
+	DirAccess.make_dir_recursive_absolute(dev)
+	RunSave.path = dev + "/screen_proof_run.cfg"
+	ProfileManager.path = dev + "/screen_proof_profile.cfg"
+	_held_files = [RunSave.path, RunSave.path + ".tmp", ProfileManager.path]
+	_clear_held_files()
+	AudioManager.enabled = false
+	AudioManager.stop_music()
+	_character = CharacterPool.build_emo_hybrid()
+	return true
+
+
+## For a tool that borrows this script: call it before adding the node to the tree, so it neither
+## draws nor diffs. It readies the files and the keeper as a run does, keeping the files in `fallback`
+## when the run has no dev folder (a headless run has none); false when it cannot.
+func lend(fallback: String) -> bool:
+	_lent = true
+	return _own_files(fallback)
 
 
 ## Whether `--only` asks for this picture: its whole id, or a screen's name before a state.
@@ -347,7 +383,7 @@ func _draw(shot: Dictionary, size: Vector2i) -> void:
 	var id: String = shot["id"]
 	# Its slot: the frame the picture starts on, the same however many pictures come before it.
 	var start := (_slot + 1) * SLOT_FRAMES
-	while Engine.get_process_frames() < start:
+	while not _quick and Engine.get_process_frames() < start:
 		await get_tree().process_frame
 	if get_window().size != size:
 		_host_window(size)

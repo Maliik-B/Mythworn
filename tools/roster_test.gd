@@ -161,6 +161,9 @@ func _ready() -> void:
 	_test_relic_reward_fills_its_file()
 	_test_crown_fills_its_file()
 	_test_layout_pack_compare()
+	_test_layout_pack_escapes_line_breaks()
+	_test_scenes_hold_no_raw_line_break()
+	_test_layout_pack_states_are_the_proofs()
 	_test_sampled_walk_repeats()
 	_test_verify_reads_the_end()
 	_check("the suite leaves the player's own save and profile as it found them",
@@ -3538,6 +3541,97 @@ func _test_layout_pack_compare() -> void:
 		place.size() == 1 and place[0].begins_with("Screen/Piece.position"))
 	placed.free()
 	moved.free()
+
+
+## A scene text with one node whose text holds a line break, an escaped quote and an escaped
+## backslash (written as the engine writes a string: the break itself, the others escaped), and a
+## shader whose code holds line breaks of its own.
+func _escape_text_scene(value: String) -> String:
+	var body := value.replace("\\", "\\\\").replace("\"", "\\\"")
+	return "[gd_scene load_steps=2 format=3]\n\n[sub_resource type=\"Shader\" id=\"Shader_a\"]\ncode = \"shader_type canvas_item;\nvoid fragment() {\n\tCOLOR = vec4(1.0);\n}\n\"\n\n[node name=\"Root\" type=\"Label\"]\ntext = \"%s\"\n\n[node name=\"Inner\" type=\"Label\" parent=\".\"]\ntext = \"after\"\n" % body
+
+
+## The packing helper writes a line break inside a node's string as the escape `\n`: the string loads
+## back the same (with its quote and backslash), a shader's code keeps its breaks, a scene with none is
+## left as it is, and a line that begins with a bracket inside a string is not taken for a block.
+func _test_layout_pack_escapes_line_breaks() -> void:
+	var pack: GDScript = load("res://tools/layout_pack.gd")
+	var value := "First line.\nSecond \"quoted\" line, a back\\slash.\nThird line ends with one\\\n[node name=\"Not\"]\nlast"
+	var raw := _escape_text_scene(value)
+	var names: Array[String] = pack.raw_line_breaks(raw)
+	_check("the packing helper finds the node whose string holds a raw line break (%s)" % str(names), names == ["Root"])
+	var escaped: String = pack.escape_line_breaks(raw)
+	_check("the escaped scene holds no raw line break in a node's string", pack.raw_line_breaks(escaped).is_empty())
+	_check("the escape is written as backslash n, and the shader's code keeps its breaks",
+		escaped.contains("First line.\\nSecond") and escaped.contains("canvas_item;\nvoid fragment() {\n"))
+	_check("escaping a scene twice changes nothing more", pack.escape_line_breaks(escaped) == escaped)
+	var plain := "[gd_scene format=3]\n\n[node name=\"Root\" type=\"Label\"]\ntext = \"One line\"\n"
+	_check("a scene with no line break in a string is left exactly as it is",
+		pack.escape_line_breaks(plain) == plain and pack.raw_line_breaks(plain).is_empty())
+	var crlf: String = pack.escape_line_breaks(raw.replace("\n", "\r\n"))
+	_check("a text checked out with CRLF line ends is escaped to the same string",
+		pack.raw_line_breaks(crlf).is_empty() and crlf.contains("First line.\\nSecond") and not crlf.contains("line.\r"))
+	var path := "user://layout_pack_escape_test.tscn"
+	var loaded_text := ""
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(escaped)
+	file.close()
+	var packed := ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
+	DirAccess.remove_absolute(path)
+	_check("the escaped scene loads", packed != null)
+	if packed != null:
+		var node := packed.instantiate()
+		loaded_text = node.get("text")
+		node.free()
+		_check("the escaped text loads back as the string it was written from", loaded_text == value)
+
+
+## No scene file in the project holds a raw line break inside a node's string, which a Windows checkout
+## would turn into CRLF; the scan is the helper's own, and it names a planted scene's node.
+func _test_scenes_hold_no_raw_line_break() -> void:
+	var pack: GDScript = load("res://tools/layout_pack.gd")
+	var planted: Array[String] = pack.raw_line_breaks(_escape_text_scene("a\nb"))
+	_check("the scan for a raw line break in a node's string can fail (planted: %s)" % str(planted), planted == ["Root"])
+	var files: Array[String] = []
+	_scene_files_everywhere("res://", files)
+	var bad: Array[String] = []
+	for f in files:
+		for name in pack.raw_line_breaks(FileAccess.get_file_as_string(f)):
+			bad.append("%s: %s" % [f, name])
+	_check("no scene file holds a raw line break in a node's string (%s)" % str(bad), not files.is_empty() and bad.is_empty())
+
+
+## The picture ids `--state` takes are the picture proof's own, each with its own scene, an overlay
+## without one, and an id the proof does not draw without either.
+func _test_layout_pack_states_are_the_proofs() -> void:
+	var pack: GDScript = load("res://tools/layout_pack.gd")
+	var proof: GDScript = load("res://tools/screen_proof.gd")
+	var shots: Array = proof.get_script_constant_map()["SHOTS"]
+	var ids: Array[String] = pack.state_ids()
+	var same := ids.size() == shots.size()
+	var scenes_agree := true
+	for i in shots.size():
+		if not same or ids[i] != shots[i]["id"]:
+			same = false
+			break
+		var wanted: String = shots[i]["scene"] if shots[i].get("kind", "screen") == "screen" else ""
+		if pack.state_scene(ids[i]) != wanted:
+			scenes_agree = false
+	_check("the packing helper's --state ids are the picture proof's, in its order", same and not ids.is_empty())
+	_check("each id names the scene its picture is of, and an overlay names none", scenes_agree)
+	_check("an id the proof does not draw names no scene and is not listed",
+		pack.state_scene("no_such_picture") == "" and not "no_such_picture" in ids)
+	_check("the ids the crown, the card reward and the relic reward are packed in are among them",
+		"crown_decision" in ids and "card_reward" in ids and "relic_reward" in ids)
+
+
+func _scene_files_everywhere(dir: String, found: Array[String]) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".tscn"):
+			found.append(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		if not d.begins_with("."):
+			_scene_files_everywhere(dir.path_join(d), found)
 
 
 func _scene_files(dir: String, found: Array[String]) -> void:
