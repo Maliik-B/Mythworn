@@ -143,7 +143,7 @@ After that the realm places its own fixed nodes. Camelot's are the Sword in the 
 
 An event is an `EventData` with a list of choices, and a choice is a set of plain fields: HP, gold and Passion changes, a card or relic granted, a title awarded, a fight started, a quest armed, a standing with court or folk required, a wager rolled. Most events are written by filling those fields in.
 
-Events that need more are special events, built by id in the event screen's own script. A choice can chain to another beat, or start a fight and return to the same page afterwards with its text intact. A quest armed in one event marks a payoff node elsewhere on the map, and the map shows it on the next visit.
+Events that need more are special events, built by id in `scripts/core/special_events.gd`. A choice can chain to another beat, or start a fight and return to the same page afterwards with its text intact. A quest armed in one event marks a payoff node elsewhere on the map, and the map shows it on the next visit.
 
 Story scenes are `VNData` (VN for visual novel): beats of narration and speech, then choices. A choice can carry a `RealmConfig`, which is how the pledge becomes the state of the realm.
 

@@ -1933,9 +1933,7 @@ func _test_the_unfading() -> void:
 		RunManager.earned_title_ids.erase(&"the_unfading")
 
 	# The grant: the Reliquary's won beat pays The Unfading; The Compassionate has one site left.
-	var es: Control = load("res://scenes/event/event_scene.gd").new()
-	var won: EventData = es._build_reliquary_won_event()
-	es.free()
+	var won: EventData = SpecialEvents._build_reliquary_won_event()
 	var reliquary_pays := &""
 	for ch in won.choices:
 		if ch.awarded_title_id != &"":
@@ -1954,10 +1952,8 @@ func _test_the_unfading() -> void:
 ## fails here instead of leaving the stage quoting something the game no longer says), each stage
 ## runs to its end without a player, and a held toast waits and then shows.
 func _test_set_pieces() -> void:
-	var es: Control = load("res://scenes/event/event_scene.gd").new()
-	var stone: EventData = es._build_sword_in_stone_event()
-	var won: EventData = es._build_sword_guardian_won_event()
-	es.free()
+	var stone: EventData = SpecialEvents._build_sword_in_stone_event()
+	var won: EventData = SpecialEvents._build_sword_guardian_won_event()
 	var walk: EventData.EventChoice = null
 	for ch in stone.choices:
 		if ch.set_piece == &"excalibur_leave":
@@ -2035,9 +2031,7 @@ func _stone_fight_is_unstaged(stone: EventData) -> bool:
 ## walk-away: leaving the sword grants it, facing the beast does not, and worn
 ## it pays its 5 gold when a combat is won.
 func _test_outlander_home() -> void:
-	var es: Control = load("res://scenes/event/event_scene.gd").new()
-	var stone: EventData = es._build_sword_in_stone_event()
-	es.free()
+	var stone: EventData = SpecialEvents._build_sword_in_stone_event()
 	var walk_grants := &""
 	var fight_grants := &""
 	for ch in stone.choices:
@@ -4521,9 +4515,8 @@ func _test_consumables() -> void:
 			started_poisoned = false
 	_check("they open the fight Poisoned", started_poisoned)
 	peng.free()
-	var es: Control = load("res://scenes/event/event_scene.gd").new()
-	var lair: EventData = es._build_raider_ambush_event()
-	var plea: EventData = es._build_raider_plea_event()
+	var lair: EventData = SpecialEvents._build_raider_ambush_event()
+	var plea: EventData = SpecialEvents._build_raider_plea_event()
 	var cup: EventData.EventChoice = null
 	for ch in lair.choices:
 		if ch.requires_consumable == &"poisoned_chalice":
@@ -4538,7 +4531,7 @@ func _test_consumables() -> void:
 	# --- Every consumable has a grant site: an event choice, or the shop.
 	var granted: Array[StringName] = []
 	var events: Array[EventData] = EventPool._build_pool()
-	events.append(es._build_reliquary_struck_event())
+	events.append(SpecialEvents._build_reliquary_struck_event())
 	events.append(plea)
 	events.append(lair)
 	for ev in events:
@@ -4557,7 +4550,6 @@ func _test_consumables() -> void:
 		if ConsumablePool.get_consumable(id) == null:
 			unknown_grant = true
 	_check("no event grants a consumable id the pool does not know", not unknown_grant)
-	es.free()
 
 	# --- The shop's provisions follow the same rules.
 	var shop: Control = load("res://scenes/shop/shop_scene.gd").new()
@@ -5073,7 +5065,7 @@ func _test_master_of_game() -> void:
 	_check("it sits mid-act, on an event node that is no quest node", mid and clean)
 
 	var es: Control = load("res://scenes/event/event_scene.gd").new()
-	var ev: EventData = es._build_master_of_game_event()
+	var ev: EventData = SpecialEvents._build_master_of_game_event()
 	var animals := 0
 	var priced := true
 	var leave: EventData.EventChoice = null
@@ -5110,7 +5102,7 @@ func _test_master_of_game() -> void:
 	huntsman_btn.free()
 	map_scene.free()
 	RunManager.set_pet(&"hound")
-	ev = es._build_master_of_game_event()
+	ev = SpecialEvents._build_master_of_game_event()
 	var offered: Array[StringName] = []
 	var hawk_choice: EventData.EventChoice = null
 	for ch in ev.choices:
@@ -5388,11 +5380,10 @@ func _test_yggdrasil_edge() -> void:
 		given.enemy_name == full.enemy_name and given.max_health < full.max_health
 		and given.starting_statuses.size() == 1 and given.starting_statuses[0][0] == StatusEffects.WEAK)
 
-	var scene = load("res://scenes/event/event_scene.gd").new()
-	var mound: EventData = scene._build_special_event(&"ygg_mound")
+	var mound: EventData = SpecialEvents.build(&"ygg_mound")
 	_check("with no relic to leave, the mound offers force, two gifts and your word", mound.choices.size() == 4)
 	RunManager.relics.append(RelicPool.get_relic_by_name("Neve's Kit"))
-	mound = scene._build_special_event(&"ygg_mound")
+	mound = SpecialEvents.build(&"ygg_mound")
 	_check("carrying one, it names that relic as a gift", mound.choices.size() == 5
 		and mound.choices[3].spends_relic == &"Neve's Kit" and mound.choices[3].text.contains("Neve's Kit"))
 	_check("force and every gift start the guardian", mound.choices[0].starts_combat == &"haugbui_force"
@@ -5403,8 +5394,8 @@ func _test_yggdrasil_edge() -> void:
 	_check("the realm remembers each way apart", mound.choices[0].remembered == &"oath_ring_force"
 		and mound.choices[1].remembered == &"oath_ring_gift" and word.remembered == &"oath_ring_word")
 	_check("force and gift both end in the ring",
-		scene._build_special_event(&"ygg_mound_broken").choices[0].granted_relic_id == &"The Oath-Ring"
-		and scene._build_special_event(&"ygg_mound_given").choices[0].granted_relic_id == &"The Oath-Ring"
+		SpecialEvents.build(&"ygg_mound_broken").choices[0].granted_relic_id == &"The Oath-Ring"
+		and SpecialEvents.build(&"ygg_mound_given").choices[0].granted_relic_id == &"The Oath-Ring"
 		and RelicPool.get_relic_by_name("The Oath-Ring") != null)
 	_check("a relic left behind is gone", RunManager.remove_relic("Neve's Kit") and not RunManager.has_relic("Neve's Kit")
 		and not RunManager.remove_relic("Neve's Kit"))
@@ -5416,7 +5407,7 @@ func _test_yggdrasil_edge() -> void:
 	# No line out here may name the way the keeper came. Names of the realm's own, no one's rot.
 	var lines: PackedStringArray = []
 	for id in [&"ygg_arrival", &"ygg_door", &"ygg_mound", &"ygg_mound_broken", &"ygg_mound_given"]:
-		var ev: EventData = scene._build_special_event(id)
+		var ev: EventData = SpecialEvents.build(id)
 		lines.append_array([ev.event_name, ev.description])
 		for c in ev.choices:
 			lines.append_array([c.text, c.result_text])
@@ -5427,7 +5418,6 @@ func _test_yggdrasil_edge() -> void:
 			if low.contains(word_out):
 				loose += 1
 	_check("no line out here names the way in, or anywhere else (%d lines)" % lines.size(), loose == 0)
-	scene.free()
 
 	# --- What the ring does ---
 	var eng := CombatEngine.new()
@@ -7378,9 +7368,10 @@ func _test_master_of_game_peek() -> void:
 	RunManager.gold = 100
 
 
-## The seed catalogue meets every special event through the list the linter gathers from the event
-## screen's own text. Each id on that list must open the real screen on an event the screen builds for
-## it, and the list must hold no id twice, so the catalogue never meets an event twice or misses one.
+## The seed catalogue meets every special event through the list the linter gathers from
+## SpecialEvents.build's own text. Each id on that list must open the real screen on an event the
+## rules build for it, and the list must hold no id twice, so the catalogue never meets an event twice
+## or misses one. The same ids are built again with no screen loaded.
 func _test_catalogue_special_ids() -> void:
 	print("-- Seed catalogue: the special event ids --")
 	var ids: Array = load("res://tools/content_linter.gd").special_event_ids()
@@ -7405,6 +7396,17 @@ func _test_catalogue_special_ids() -> void:
 	_check("each special event id on the list opens the real event screen on a built event, never a draw from the pool",
 		opened)
 	RunManager.pending_special_event = &""
+	var stream_before: int = RngManager.event_rng.state
+	var built_whole := true
+	for id in ids:
+		var built: EventData = SpecialEvents.build(StringName(id))
+		built_whole = built_whole and built != null and built.event_name != "" and built.choices.size() > 0
+	_check("SpecialEvents.build answers every id on the list with no screen loaded, and draws nothing",
+		built_whole and RngManager.event_rng.state == stream_before)
+	var fallback: EventData = SpecialEvents.build(&"no_such_special_event")
+	_check("an id it does not build falls back to a draw from the pool on the event stream, noted as seen",
+		fallback != null and RngManager.event_rng.state != stream_before
+		and RunManager.events_seen.has(fallback.event_name))
 
 
 ## R9: an event's page keeps its story. The opening stays when a choice is taken, the choice stays as a
@@ -7434,7 +7436,7 @@ func _test_event_page() -> void:
 		and scene._parts[3]["text"] == "-6 HP")
 	_check("what has been read steps back, and the choice taken stays bright",
 		scene._told[0].self_modulate == scene.STORY_PAST and scene._told[1].self_modulate == Color.WHITE)
-	var struck: EventData = scene._build_special_event(&"reliquary_struck")
+	var struck: EventData = SpecialEvents.build(&"reliquary_struck")
 	_check("the struck stage plays in the same scene, with its own choices",
 		scene.desc_label.text == struck.description and RunManager.pending_special_event == &""
 		and scene.choice_container.get_child_count() == struck.choices.size())
@@ -7959,7 +7961,7 @@ func _test_forgotten_relics() -> void:
 	var es: Control = load("res://scenes/event/event_scene.gd").new()
 	var scrip_none: EventData = EventPool._scriptorium()
 	var tourn_none: EventData = EventPool._the_tourney()
-	var struck_none: EventData = es._build_reliquary_struck_event()
+	var struck_none: EventData = SpecialEvents._build_reliquary_struck_event()
 	_check("with no dormant relic the three sites show no waking (4, 3 and 2 options)",
 		scrip_none.choices.size() == 4 and tourn_none.choices.size() == 3
 		and struck_none.choices.size() == 2 and _wakings(scrip_none) == 0)
@@ -7967,7 +7969,7 @@ func _test_forgotten_relics() -> void:
 	RunManager.add_relic(RelicPool.get_relic_by_name("A Bone Comb"))
 	var scrip: EventData = EventPool._scriptorium()
 	var tourn: EventData = EventPool._the_tourney()
-	var struck: EventData = es._build_reliquary_struck_event()
+	var struck: EventData = SpecialEvents._build_reliquary_struck_event()
 	_check("with two dormant relics each site shows two wakings, one per relic",
 		_wakings(scrip) == 2 and _wakings(tourn) == 2 and _wakings(struck) == 2)
 	var shield_wake: EventData.EventChoice = null
@@ -7982,9 +7984,9 @@ func _test_forgotten_relics() -> void:
 	_check("taking it wakes the shield in place and leaves the comb asleep",
 		RunManager.has_relic("The Hart's Shield") and RunManager.get_forgotten_relics().size() == 1)
 	_check("the sites resolve as scripted events by id",
-		es._build_special_event(&"scriptorium").event_name == "The Scriptorium"
-		and es._build_special_event(&"tourney").event_name == "The Tourney"
-		and es._build_special_event(&"reliquary").event_name == "The Reliquary")
+		SpecialEvents.build(&"scriptorium").event_name == "The Scriptorium"
+		and SpecialEvents.build(&"tourney").event_name == "The Tourney"
+		and SpecialEvents.build(&"reliquary").event_name == "The Reliquary")
 	es.free()
 
 	# --- The seated record site: once a map, late, one of the three, beside the huntsman.

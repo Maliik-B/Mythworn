@@ -24,7 +24,7 @@ var weakened: bool = false
 var quest_giver_id: StringName = &""
 var quest_payoff_id: StringName = &""
 # A scripted event node: an EVENT node that always shows one named hand-authored event
-# (event_scene._build_special_event) instead of a draw from the pool, and shows the player what it
+# (SpecialEvents.build) instead of a draw from the pool, and shows the player what it
 # is on the map, so a run can route to it. The Master of Game (the huntsman selling his lord's
 # animals) is seated once a map by MapGenerator._place_master_of_game. &"" = an ordinary node.
 var scripted_event_id: StringName = &""

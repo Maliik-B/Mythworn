@@ -434,7 +434,7 @@ static func _crossing_seats(map: MapData, kinds: Array) -> Array[int]:
 
 # A crossing's far side: the edge of another realm, with no boss and one way back. One table, so it
 # can be reshaped without touching anything else. A slot's optional `scripted` names the authored
-# event it opens (event_scene._build_special_event), and an event slot with neither that nor a pool
+# event it opens (SpecialEvents.build), and an event slot with neither that nor a pool
 # to draw from is a fight. Yggdrasil's edge is a line: under the root, the door, the fight at the
 # gate, the mound (where the guardian is met, or not), and home.
 const _EDGE_LAYOUT := [

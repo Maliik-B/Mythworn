@@ -143,7 +143,7 @@ func _walk() -> void:
 	print("the payoff node opened: %s" % event_name)
 	_check("the hunt armed before the trip still pays off after it",
 		scene.scene_file_path == "res://scenes/event/event_scene.tscn" and scene.event != null
-		and scene.event.event_name == scene._build_raider_ambush_event().event_name)
+		and scene.event.event_name == SpecialEvents.build(&"raider_ambush").event_name)
 	_print_state("END")
 	await _by_gift()
 	await _by_word()
@@ -198,7 +198,7 @@ func _by_word() -> void:
 
 ## What the gold gift costs, read from the event so the number lives in one place.
 func _gift_gold() -> int:
-	return load("res://scenes/event/event_scene.gd").YGG_GIFT_GOLD
+	return SpecialEvents.YGG_GIFT_GOLD
 
 
 ## A fresh run set down one step short of the crossing, then through it. The road there is the first

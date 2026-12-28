@@ -33,7 +33,6 @@ extends Node
 
 const MAX_TURNS := 60
 const COMMIT_TARGET := 50
-const EVENT_SCENE := "res://scenes/event/event_scene.gd"
 
 ## A plausible Act-1 layout (StS-shaped): hallway fights, 2 elites, 2 events, 2 rests, 1 shop, the
 ## Sword-in-the-Stone guardian at centre, the huntsman mid-act, a record site late, 1 boss.
@@ -61,7 +60,6 @@ const TITLE_PREFERENCE: Array[StringName] = [
 var _cbt := HarnessCombat.new()
 var _character: CharacterData
 var _aborted := false  # set when a combat passes the memory ceiling
-var _scene  # an event_scene script instance, used only for its special-event builders
 
 var _runs := 100
 var _seed_base := 0
@@ -103,8 +101,6 @@ func _ready() -> void:
 	_character = _build_emo_hybrid()
 	if _flow:
 		_index_pools()
-	var scene_script: GDScript = load(EVENT_SCENE)
-	_scene = scene_script.new()
 
 	if _sweep != "":
 		_run_sweep()
@@ -114,7 +110,6 @@ func _ready() -> void:
 			_report(agg)
 			if _flow:
 				_report_flow(agg)
-	_scene.free()
 	if _aborted:
 		print("\n== run harness ABORTED at the memory ceiling; no report ==\n")
 		return
@@ -273,7 +268,7 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 			"sword":
 				# Sword-in-the-Stone: the event itself, through its own builder, taking the fight
 				# (the guardian, then Excalibur and The Sword's Bearer in the follow-up beat).
-				if not _resolve_event(_scene._build_special_event(&"sword_in_stone"), i, true):
+				if not _resolve_event(SpecialEvents.build(&"sword_in_stone"), i, true):
 					died_floor = floor_num
 			"rest":
 				_rest_action()
@@ -283,12 +278,12 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 				if not _resolve_event(EventPool.get_random_event(RngManager.event_rng), i, false):
 					died_floor = floor_num
 			"huntsman":
-				if not _resolve_event(_scene._build_special_event(&"master_of_game"), i, false):
+				if not _resolve_event(SpecialEvents.build(&"master_of_game"), i, false):
 					died_floor = floor_num
 			"record":
 				var ids := MapGenerator.RECORD_SITE_IDS
 				var site: StringName = ids[RngManager.event_rng.randi_range(0, ids.size() - 1)]
-				if not _resolve_event(_scene._build_special_event(site), i, false):
+				if not _resolve_event(SpecialEvents.build(site), i, false):
 					died_floor = floor_num
 		_equip_best_titles()
 		_use_map_heals()
@@ -600,10 +595,10 @@ func _resolve_event(ev: EventData, node_index: int, take_fight: bool, depth: int
 			return false
 		var follow: StringName = FIGHT_FOLLOW_UP.get(best.starts_combat, &"")
 		if follow != &"":
-			return _resolve_event(_scene._build_special_event(follow), node_index, false, depth + 1)
+			return _resolve_event(SpecialEvents.build(follow), node_index, false, depth + 1)
 		return true
 	if best.next_event_id != &"":
-		return _resolve_event(_scene._build_special_event(best.next_event_id), node_index, false,
+		return _resolve_event(SpecialEvents.build(best.next_event_id), node_index, false,
 			depth + 1)
 	return true
 

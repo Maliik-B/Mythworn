@@ -43,7 +43,7 @@ var events_seen: Array[String] = []
 ## Pins a scripted story beat to a given ordinary-event ordinal: {ordinal:int -> event id}.
 ## Lets a beat play on, say, the player's 2nd event (Cass's intro) while the rest stay
 ## random. Empty = fully random. Populated per run in start_run; the ids resolve through
-## event_scene._build_special_event, the same authoring path as the signature events.
+## SpecialEvents.build, the same authoring path as the signature events.
 var scripted_event_schedule := {}
 ## True while a fight that was LAUNCHED FROM AN EVENT is in progress, so combat victory
 ## routes back to event_scene (which reads pending_special_event for the follow-up beat)

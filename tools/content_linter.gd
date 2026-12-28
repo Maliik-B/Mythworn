@@ -18,6 +18,7 @@ const DEFINITION_FILES: Array[String] = [
 	"res://scripts/core/pet_pool.gd", "res://scripts/core/title_pool.gd",
 ]
 const EVENT_SCENE := "res://scenes/event/event_scene.gd"
+const SPECIAL_EVENTS := "res://scripts/core/special_events.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
@@ -29,12 +30,12 @@ const ANCHORS := {
 	"titles": ["titles", ["king_of_camelot", "peoples_champion"]],
 	"events": ["events (the pool, the special builders and the record sites)",
 		["special:sword_in_stone", "special:reliquary_struck"]],
-	"special_ids": ["special event ids in _build_special_event", ["sword_in_stone", "master_of_game"]],
+	"special_ids": ["special event ids in SpecialEvents.build", ["sword_in_stone", "master_of_game"]],
 	"special_refs": ["special event references written as literals", ["reliquary_struck", "room_that_isnt"]],
 	"wake_options": ["dormant relics at the record sites", ["A Plain Shield"]],
 	"pool_event_funcs": ["event builders in the event pool", ["_scriptorium", "_the_tourney"]],
 	"pool_event_appended": ["events appended to the pool", ["_scriptorium", "_reliquary"]],
-	"pool_event_scene_calls": ["event builders the event scene calls", ["_reliquary"]],
+	"pool_event_scene_calls": ["event builders the special events call", ["_reliquary"]],
 	"combat_keys_known": ["event fight keys in the event scene", ["sword_guardian", "barrow_warden"]],
 	"boons_known": ["combat boons the engine applies", ["wandering_vigor"]],
 	"relics": ["relics", ["Excalibur", "The Oath-Ring"]],
@@ -149,14 +150,12 @@ func _gather() -> Dictionary:
 	var events: Array = []
 	for e in EventPool._build_pool():
 		events.append(_event_record("pool:" + e.event_name, e))
-	var special_ids := _special_event_ids(texts.get(EVENT_SCENE, ""))
+	var special_text: String = texts.get(SPECIAL_EVENTS, "")
+	var special_ids := _special_event_ids(special_text)
 	w["special_ids"] = special_ids
-	var scene_script: GDScript = load(EVENT_SCENE)
-	var scene = scene_script.new()
 	for id in special_ids:
-		var ev: EventData = scene._build_special_event(StringName(id))
+		var ev: EventData = SpecialEvents.build(StringName(id))
 		events.append(_event_record("special:" + id, ev))
-	scene.free()
 	# Record sites build one waking option per dormant relic CARRIED, so carry each in turn.
 	var wake_options: Dictionary = {}  # dormant name -> [site names that offered a wake option]
 	for name in RelicPool.dormant_names():
@@ -165,9 +164,7 @@ func _gather() -> Dictionary:
 		RunManager.relics.append(dormant)
 		var sites: Array = []
 		# The Reliquary wakes at its close: the chapel stage, reached by the chain.
-		scene = scene_script.new()
-		var chapel: EventData = scene._build_special_event(&"reliquary_struck")
-		scene.free()
+		var chapel: EventData = SpecialEvents.build(&"reliquary_struck")
 		for pair in [["scriptorium", EventPool._scriptorium()], ["tourney", EventPool._the_tourney()],
 				["reliquary", chapel]]:
 			for c in pair[1].choices:
@@ -183,7 +180,7 @@ func _gather() -> Dictionary:
 		"static func (_\\w+)\\(\\) -> EventData", 1)
 	w["pool_event_appended"] = _regex_all(texts.get(EVENT_POOL, ""), "pool\\.append\\((_\\w+)\\(\\)\\)", 1)
 	var scene_text: String = texts.get(EVENT_SCENE, "")
-	w["pool_event_scene_calls"] = _regex_all(scene_text, "EventPool\\.(_\\w+)\\(", 1)
+	w["pool_event_scene_calls"] = _regex_all(special_text, "EventPool\\.(_\\w+)\\(", 1)
 
 	# --- references to special event ids written as literals ---
 	var refs: Array = []  # [kind, id, where]
@@ -205,8 +202,8 @@ func _gather() -> Dictionary:
 		uses[id] = 0
 	for path in texts:
 		var t2: String = texts[path]
-		if path == EVENT_SCENE:
-			t2 = _without_span(t2, "func _build_special_event(")
+		if path == SPECIAL_EVENTS:
+			t2 = _without_span(t2, "func build(")
 		for id in special_ids:
 			uses[id] += t2.count("&\"%s\"" % id)
 	w["special_uses"] = uses
@@ -410,8 +407,8 @@ static func _match_arms(source: String, func_start: String, prefix := "&") -> Ar
 	return out
 
 
-func _special_event_ids(scene_text: String) -> Array:
-	return _match_arms(scene_text, "func _build_special_event(")
+func _special_event_ids(special_text: String) -> Array:
+	return _match_arms(special_text, "func build(")
 
 
 func _consumable_literals(texts: Dictionary) -> Array:
@@ -522,10 +519,14 @@ static func event_fight_keys() -> Array:
 	return _match_arms(FileAccess.get_file_as_string(EVENT_SCENE), "func _start_event_combat(")
 
 
-## The special event ids the event scene's _build_special_event builds, gathered from the scene's own
-## text, so an id added there reaches the seed catalogue with no second list.
+## The special event ids SpecialEvents.build builds, gathered from its own text, so an id added
+## there reaches the seed catalogue with no second list. A scan that finds none is an error, not an
+## empty list: a renamed function or a moved file would otherwise hand every caller nothing.
 static func special_event_ids() -> Array:
-	return _match_arms(FileAccess.get_file_as_string(EVENT_SCENE), "func _build_special_event(")
+	var ids := _match_arms(FileAccess.get_file_as_string(SPECIAL_EVENTS), "func build(")
+	if ids.is_empty():
+		push_error("The scan of %s for the arms of build() found no special event ids" % SPECIAL_EVENTS)
+	return ids
 
 
 ## Generates act-1 Camelot maps and records where the seated nodes landed. The crossing is switched
@@ -875,7 +876,7 @@ func _rule_special_refs_resolve(w: Dictionary) -> Array:
 	var out: Array = []
 	for ref in w["special_refs"]:
 		if not w["special_ids"].has(ref[1]):
-			out.append("%s names '%s' in %s, which _build_special_event does not build" % [
+			out.append("%s names '%s' in %s, which SpecialEvents.build does not build" % [
 				ref[0], ref[1], String(ref[2]).get_file()])
 	return out
 
@@ -887,7 +888,7 @@ func _rule_map_seating(w: Dictionary) -> Array:
 		out.append(b)
 	for id in m["seated_ids"]:
 		if not w["special_ids"].has(id):
-			out.append("a map seats '%s', which _build_special_event does not build" % id)
+			out.append("a map seats '%s', which SpecialEvents.build does not build" % id)
 	if m["doubled"] > 0:
 		out.append("%d seated scripted nodes also carry a quest role" % m["doubled"])
 	if m["count"] == 0:
@@ -1087,7 +1088,7 @@ func _rule_gather_proof(w: Dictionary) -> Array:
 	var counts: Array = [
 		["pool events", pool_events, sizes["pool events"]],
 		["event builders appended to the pool", w["pool_event_appended"].size(), sizes["pool events"]],
-		["special events built, one for each id in _build_special_event", special_events, w["special_ids"].size()],
+		["special events built, one for each id in SpecialEvents.build", special_events, w["special_ids"].size()],
 		["titles", w["titles"].size(), sizes["titles"]],
 		["consumables", w["consumables"].size(), sizes["consumables"]],
 		["consumable arms in get_consumable", w["consumable_arms"].size(), sizes["consumables"]],
