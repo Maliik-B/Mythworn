@@ -2993,7 +2993,9 @@ func _test_screen_proof() -> void:
 
 ## Screens whose layout is in their scene file. Each entry names the nodes the file must hold, as a
 ## path from the root, and what the script adds when the scene enters the tree: how many nodes, and
-## between which two named nodes they sit. A later screen joins this list when its layout moves.
+## between which two named nodes they sit. An entry with "rows" names the holder the script fills
+## with one row per figure of the run, which the file leaves empty, and how few rows it holds at least.
+## A later screen joins this list when its layout moves.
 const LAYOUT_IN_SCENE := [
 	{"scene": "res://scenes/splash/splash_scene.tscn", "added": 12, "after": "Background", "before": "Center",
 		"named": ["Background", "Center", "Center/Content", "Center/Content/Title", "Center/Content/Subtitle",
@@ -3005,6 +3007,11 @@ const LAYOUT_IN_SCENE := [
 		"Center/Content/Panel/Rows/MuteRow/MuteCheck", "Center/Content/Panel/Rows/FullscreenRow/FullscreenCheck",
 		"Center/Content/Panel/Rows/ShakeRow/ShakeCheck", "Center/Content/Panel/Rows/IntroRow/IntroCheck",
 		"Center/Content/BackButton"]},
+	{"scene": "res://scenes/game_over/game_over_scene.tscn", "added": 22, "after": "Vignette", "before": "Center",
+		"rows": {"holder": "Center/Content/Panel/Rows", "least": 7},
+		"named": ["Background", "Vignette", "Center", "Center/Content", "Center/Content/Title",
+		"Center/Content/Flavor", "Center/Content/FlavorGap", "Center/Content/Panel", "Center/Content/Panel/Rows",
+		"Center/Content/ButtonGap", "Center/Content/TryButton"]},
 ]
 
 
@@ -3027,6 +3034,8 @@ func _test_layout_in_scene_files() -> void:
 		_check("%s holds its named nodes before it enters the tree (missing: %s)" % [path, str(absent)],
 			absent.is_empty())
 		var count_before := scene.get_child_count()
+		var rows_holder: Node = scene.get_node(entry["rows"]["holder"]) if entry.has("rows") else null
+		var rows_before: int = rows_holder.get_child_count() if rows_holder != null else 0
 		get_tree().root.add_child(scene)
 		var replaced: Array[String] = []
 		for node_path in held:
@@ -3039,6 +3048,13 @@ func _test_layout_in_scene_files() -> void:
 		_check("%s adds %d node(s) on entering the tree, where it says, and replaces none (replaced: %s)"
 			% [path, entry["added"], str(replaced)],
 			scene.get_child_count() - count_before == entry["added"] and replaced.is_empty() and placed)
+		if rows_holder != null:
+			var rows_made := rows_holder.get_child_count() - rows_before
+			var all_rows := true
+			for row in rows_holder.get_children():
+				all_rows = all_rows and row is HBoxContainer and row.get_child_count() == 2
+			_check("%s holds nothing in %s and the script adds its rows there (%d)" % [path, entry["rows"]["holder"], rows_made],
+				rows_before == 0 and rows_made >= entry["rows"]["least"] and all_rows)
 		get_tree().root.remove_child(scene)
 		scene.free()
 
