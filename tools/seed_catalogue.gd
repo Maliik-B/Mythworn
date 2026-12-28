@@ -4,7 +4,7 @@ extends Node
 ## Run: godot --headless --path . res://tools/seed_catalogue.tscn --quit-after 400000 > out.txt
 ## (not --quiet, which silences the prints). Compare two runs with git diff --no-index a.txt b.txt.
 ## Arguments after `--`: --seeds=N (the first N seeds; a prefix of a longer run), --walk-only,
-## --events-only. About a minute for the full run.
+## --events-only, --rules-only. About two minutes for the full run.
 ##
 ## NO FIGHT IS PLAYED. A fight room is opened, read, and passed as won with HP untouched.
 ##
@@ -18,11 +18,20 @@ extends Node
 ## state (the run as the step onto the node left it, put back with RunManager's save and restore), then
 ## the state is put back and the walk goes on with the first choice that is open and starts no fight.
 ## Part two takes every event of the pool and every special event once, on one fixed run state.
+## Part three takes the rules the walk's route does not reach, one state at a time, each read off the
+## screen that applies it: a rest's heal, an event page's card offer, the liaison a returning run meets,
+## a Mystery by its roll, each armed payoff, the Sword, a route with no events and one with no table,
+## the later acts' bosses, hallway, elite and boss rewards with and without The Gracious and with the
+## relic pool run dry, each shop under each pledge with a discount title worn, and a far map's fights.
+## It prints after part two and before the closing line, so a run's earlier lines are the same with or
+## without it. --rules-only runs it alone.
 
 const MAP := "res://scenes/map/map_scene.tscn"
 const COMBAT := "res://scenes/combat/combat_scene.tscn"
 const EVENT := "res://scenes/event/event_scene.tscn"
 const SHOP := "res://scenes/shop/shop_scene.tscn"
+const REST := "res://scenes/rest/rest_scene.tscn"
+const CHARACTER_SELECT := "res://scenes/character_select/character_select_scene.tscn"
 const CARD_REWARD := "res://scenes/reward/card_reward_scene.tscn"
 const RELIC_REWARD := "res://scenes/reward/relic_reward_scene.tscn"
 const ContentLinter := preload("res://tools/content_linter.gd")
@@ -52,6 +61,7 @@ const PATIENCE_MS := 60000
 var _s1: Dictionary = {}  # the run as the last step onto a room left it
 var _over := false  # the walk ends here: a boss's rewards were read, or the run ended
 var _open_diff: Array[String] = []  # what building the page changed in the run
+var _glance_events := false  # part three: an event room is named, not played through its choices
 
 
 func _ready() -> void:
@@ -61,13 +71,19 @@ func _ready() -> void:
 	var seeds := SEEDS
 	var walk := true
 	var events := true
+	var rules := true
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--seeds="):
 			seeds = int(arg.substr(8))
 		elif arg == "--walk-only":
 			events = false
+			rules = false
 		elif arg == "--events-only":
 			walk = false
+			rules = false
+		elif arg == "--rules-only":
+			walk = false
+			events = false
 	await get_tree().process_frame
 	# Out from under change_scene, which would otherwise free this node with the first scene change.
 	get_tree().current_scene = null
@@ -83,6 +99,8 @@ func _ready() -> void:
 				await _walk(FIRST_SEED + s * 13, pledge)
 	if events:
 		await _every_event()
+	if rules:
+		await _rules()
 	print("== done ==")
 	Engine.time_scale = 1.0
 	get_tree().quit()
@@ -144,7 +162,12 @@ func _play(scene: Node) -> Node:
 			COMBAT:
 				scene = await _fight(scene)
 			EVENT:
-				scene = await _event_room(scene)
+				if _glance_events:
+					print("  EVENT %s%s" % [scene.event.event_name,
+						"" if _s1["special"] == &"" else " (id %s)" % _s1["special"]])
+					scene = await _leave(scene)
+				else:
+					scene = await _event_room(scene)
 			SHOP:
 				_print_shop(scene)
 				scene = await _leave(scene)
@@ -499,6 +522,436 @@ func _leave_swap(scene: Node) -> void:
 			print("    PACK FULL: the new thing is left behind")
 			child._on_leave_new()
 			await _frames(2)
+
+
+# --- THE RULES, STATE BY STATE ---
+
+const RULES_SEED := 7777
+## Each is [max HP, HP walking in]: wounded, the rest's cap met exactly, nearly whole, whole.
+const REST_STATES := [[80, 40], [80, 56], [80, 70], [80, 76], [80, 80], [75, 30], [75, 60], [75, 74], [75, 75]]
+const OFFER_LOOT_SEEDS := [3, 4]
+const LIAISON_SEEDS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+const MYSTERY_TRIES := 40
+const SHOP_LOOT_SEED := 21
+const FLOOR_FOR_GOLD := 4  # a room deep enough that what it pays shows its floor
+
+
+func _rules() -> void:
+	print("# the rules a walk's route does not reach, state by state, each read off the screen that applies it")
+	_glance_events = true
+	await _clear_scene()
+	if _wants("rest"):
+		await _rest_states()
+	if _wants("offers"):
+		await _offer_states()
+	if _wants("liaison"):
+		await _liaison_states()
+	if _wants("mystery"):
+		await _mystery_states()
+	if _wants("payoff"):
+		await _payoff_states()
+	if _wants("stone"):
+		await _stone_state()
+	if _wants("empty"):
+		await _no_events_states()
+	if _wants("acts"):
+		await _act_boss_states()
+	if _wants("rewards"):
+		await _reward_states()
+	if _wants("shops"):
+		await _shop_states()
+	if _wants("far"):
+		await _far_map_state()
+	_glance_events = false
+	await _clear_scene()
+
+
+## Part three runs whole unless --states=a,b names some of it (rest, offers, liaison, mystery, payoff,
+## stone, empty, acts, rewards, shops, far), which is for working on one state at a time.
+func _wants(state: String) -> bool:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--states="):
+			return state in arg.substr(9).split(",")
+	return true
+
+
+func _pledges() -> Array:
+	var entry := VNPool.build_camelot_entry()
+	return [["neutral", null], ["court", entry.choices[0].config], ["folk", entry.choices[1].config]]
+
+
+## Lets go of whatever scene is up, so the next one starts from an empty tree.
+func _clear_scene() -> void:
+	var current := get_tree().current_scene
+	get_tree().current_scene = null
+	if current != null and is_instance_valid(current):
+		current.queue_free()
+	await get_tree().process_frame
+
+
+## A run started and its map screen up. `opts` may name the realm, the act, titles to wear and
+## whether every relic is already carried; each is set before the map screen loads.
+func _map_state(run_seed: int, pledge: Array, opts := {}) -> Node:
+	_over = false
+	await _clear_scene()
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), run_seed, opts.get("realm", &"camelot"))
+	RunManager.apply_realm_config(pledge[1])
+	RunManager.current_act = opts.get("act", 1)
+	for title in opts.get("titles", []):
+		RunManager.award_title(title)
+	if opts.get("all_relics", false):
+		for relic in RelicPool._build_pool():
+			RunManager.relics.append(relic)
+	get_tree().change_scene_to_file(MAP)
+	var scene := await _next_scene(null)
+	await _map_ready(scene)
+	return scene
+
+
+## The first node of a kind, from a floor down, in the map's own order; -1 if there is none.
+func _first_node(kind: int, from_floor := 0) -> int:
+	for id in RunManager.current_map.nodes:
+		var n: MapNode = RunManager.current_map.nodes[id]
+		if n.node_type == kind and n.floor_num >= from_floor:
+			return id
+	return -1
+
+
+func _node_on_floor(floor_num: int) -> int:
+	for id in RunManager.current_map.nodes:
+		if RunManager.current_map.nodes[id].floor_num == floor_num:
+			return id
+	return -1
+
+
+## Puts the player on a node that leads to `id`, as a walk would have. Nothing to do on the opening row.
+func _stand_before(id: int) -> void:
+	var map: MapData = RunManager.current_map
+	if map.starting_node_ids.has(id):
+		return
+	for other in map.nodes:
+		if map.nodes[other].next_nodes.has(id):
+			map.move_to(other)
+			return
+
+
+func _dispose(scene: Node) -> void:
+	if scene != null and is_instance_valid(scene):
+		scene.queue_free()
+	await get_tree().process_frame
+
+
+## A rest site opened at a given HP: the heal's words on its button, then the heal taken.
+func _rest_states() -> void:
+	print("# a rest site: the button's words and the HP before and after, wounded, nearly whole and whole")
+	for state in REST_STATES:
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), RULES_SEED)
+		RunManager.max_hp = state[0]
+		RunManager.current_hp = state[1]
+		var scene: Control = load(REST).instantiate()
+		get_tree().root.add_child(scene)
+		await _frames(2)
+		print("REST max %d hp %d: button %s" % [state[0], state[1], scene.heal_btn.text.c_escape()])
+		print("  REST says %s" % scene.info_label.text.c_escape())
+		scene._on_heal()
+		print("  REST healed: hp %d, says %s" % [RunManager.current_hp, scene.info_label.text.c_escape()])
+		await _dispose(scene)
+
+
+## The cards an event page offers, by school and with or without The Gracious, on two loot streams.
+func _offer_states() -> void:
+	print("# an event page's card offer, by school, with and without The Gracious")
+	for worn in [false, true]:
+		for school in [&"", &"primary", &"secondary"]:
+			for loot_seed in OFFER_LOOT_SEEDS:
+				RunManager.start_run(CharacterPool.build_emo_hybrid(), RULES_SEED)
+				if worn:
+					RunManager.award_title(&"the_gracious")
+				_hold(true)
+				var scene := await _open_event(_snapshot(), {})
+				RngManager.loot_rng.seed = loot_seed
+				scene._show_card_reward(school)
+				print("OFFER school '%s' %s loot seed %d" % [school, "with The Gracious" if worn else "without", loot_seed])
+				var panels: Array[Node] = []
+				for panel in scene.follow_up_container.find_children("*", "PanelContainer", true, false):
+					if panel.mouse_filter == Control.MOUSE_FILTER_STOP and not panel.is_queued_for_deletion():
+						panels.append(panel)
+				for panel in panels:
+					var words: PackedStringArray = []
+					for label in panel.find_children("*", "Label", true, false):
+						words.append(label.text)
+					print("  OFFER card %s" % " | ".join(words).c_escape())
+				print("  OFFER %d cards, S %s" % [panels.size(), _streams()])
+				await _dispose(scene)
+				_hold(false)
+
+
+## Which liaison sees a returning run off, on several seeds through the character select's own code,
+## and the first play's two gifts once.
+func _liaison_states() -> void:
+	print("# the send-off: a returning run meets one liaison by the event stream's coin, a first play both")
+	var character := CharacterPool.build_emo_hybrid()
+	var scene: Control = load(CHARACTER_SELECT).instantiate()
+	get_tree().root.add_child(scene)
+	await _frames(2)
+	var kept_always: bool = ProfileManager.always_show_intro
+	for first_play in [false, true]:
+		ProfileManager.always_show_intro = first_play
+		if not first_play:
+			ProfileManager.mark_seen(ProfileManager.CUTSCENE_INTRO)
+		for run_seed in (LIAISON_SEEDS if not first_play else [LIAISON_SEEDS[0]]):
+			RunManager.start_run(character, run_seed)
+			var before := _facts(false)
+			_hold(true)
+			scene._begin_run_intro(character)
+			_hold(false)
+			print("SENDOFF seed %d %s: %s" % [run_seed, "first play" if first_play else "returning",
+				RunManager.pending_vn.title.c_escape()])
+			for line in _diff_lines(before, _facts(false), "  GIFT"):
+				print(line)
+			print("  SENDOFF queued %d, S %s" % [RunManager.pending_vn_queue.size(), _streams()])
+	ProfileManager.always_show_intro = kept_always
+	await _dispose(scene)
+
+
+## A Mystery by its roll: the event stream is seeded, the node forced to a Mystery, and the click says
+## what it became. Seeds are tried in order until each of the four kinds has been met; the first
+## seed for each kind is then played out.
+func _mystery_states() -> void:
+	print("# a Mystery by its roll, the event stream seeded, the node forced to a Mystery on floor %d" % FLOOR_FOR_GOLD)
+	var pledge: Array = _pledges()[0]
+	var found := {}
+	for k in range(1, MYSTERY_TRIES + 1):
+		var scene := await _map_state(RULES_SEED, pledge)
+		var id := _node_on_floor(FLOOR_FOR_GOLD)
+		var node: MapNode = RunManager.current_map.get_node(id)
+		node.node_type = MapNode.NodeType.MYSTERY
+		node.quest_giver_id = &""
+		node.scripted_event_id = &""
+		_stand_before(id)
+		RngManager.event_rng.seed = k
+		_hold(true)
+		scene._on_node_clicked(node)
+		await _frames(2)
+		var became: String = MapNode.NodeType.keys()[node.node_type]
+		_hold(false)
+		print("MYSTERY event seed %d becomes %s" % [k, became])
+		if not found.has(became):
+			found[became] = k
+		if found.size() == 4:
+			break
+	for kind in found:
+		print("# a Mystery that becomes %s, event seed %d, played" % [kind, found[kind]])
+		var scene := await _map_state(RULES_SEED, pledge)
+		var id := _node_on_floor(FLOOR_FOR_GOLD)
+		var node: MapNode = RunManager.current_map.get_node(id)
+		node.node_type = MapNode.NodeType.MYSTERY
+		node.quest_giver_id = &""
+		node.scripted_event_id = &""
+		_stand_before(id)
+		RngManager.event_rng.seed = found[kind]
+		scene = await _room(scene, id)
+		print("S %s" % _streams())
+
+
+## Each questline's payoff, armed and entered, and the raiders' once it is done.
+func _payoff_states() -> void:
+	for quest in [&"raiders", &"campfire", &"raiders done"]:
+		print("# the %s payoff, armed and entered" % quest)
+		var scene := await _map_state(RULES_SEED, _pledges()[0])
+		var map: MapData = RunManager.current_map
+		var quest_id: StringName = StringName(String(quest).get_slice(" ", 0))
+		if quest_id == &"campfire":
+			for id in map.nodes:
+				if MapGenerator.has_treasure_payoff(map, id):
+					map.move_to(id)
+					break
+			EventResolver._arm_campfire_treasure()
+		else:
+			RunManager.arm_quest(quest_id)
+			if quest != quest_id:
+				RunManager.complete_quest(quest_id)
+		var payoff := -1
+		for id in map.nodes:
+			if map.nodes[id].quest_payoff_id == quest_id:
+				payoff = id
+				break
+		if payoff == -1:
+			print("  no payoff node was seated")
+			continue
+		var n: MapNode = map.get_node(payoff)
+		print("  PAYOFF node %d f%d %s, armed %s, done %s" % [payoff, n.floor_num, MapNode.NodeType.keys()[n.node_type],
+			scene._is_quest_payoff_armed(n), RunManager.is_quest_completed(quest_id)])
+		_stand_before(payoff)
+		scene = await _room(scene, payoff)
+		print("S %s" % _streams())
+
+
+func _stone_state() -> void:
+	print("# the Sword in the Stone, entered")
+	var scene := await _map_state(RULES_SEED, _pledges()[0])
+	var stone := _first_node(MapNode.NodeType.SWORD_IN_STONE)
+	if stone == -1:
+		print("  no Sword on this map")
+		return
+	_stand_before(stone)
+	scene = await _room(scene, stone)
+	print("S %s" % _streams())
+
+
+## Routes with no events, and one with no table either: an event node there becomes a fight if the
+## route has fights, and a room whose table is empty opens nothing.
+func _no_events_states() -> void:
+	var pledge: Array = _pledges()[0]
+	for realm in [&"yggdrasil", &"journey_to_the_west"]:
+		print("# the %s route: an event node, then a fight, an elite and the boss" % realm)
+		for kind in [MapNode.NodeType.EVENT, MapNode.NodeType.COMBAT, MapNode.NodeType.ELITE, MapNode.NodeType.BOSS]:
+			var scene := await _map_state(RULES_SEED, pledge, {"realm": realm})
+			if kind == MapNode.NodeType.EVENT:
+				print("  MAP %d nodes, %d event nodes" % [RunManager.current_map.nodes.size(), _count_kind(kind)])
+			var id := _first_node(kind, 2)
+			if id == -1:
+				id = _node_on_floor(FLOOR_FOR_GOLD)
+				RunManager.current_map.get_node(id).node_type = kind
+			var node: MapNode = RunManager.current_map.get_node(id)
+			node.quest_giver_id = &""
+			node.scripted_event_id = &""
+			_stand_before(id)
+			scene = await _try_room(scene, id)
+			print("S %s" % _streams())
+
+
+func _count_kind(kind: int) -> int:
+	var n := 0
+	for id in RunManager.current_map.nodes:
+		if RunManager.current_map.nodes[id].node_type == kind:
+			n += 1
+	return n
+
+
+## A room clicked and given a moment: played as `_room` plays it if it opened a scene, else said to have
+## opened nothing, with what the run holds for a fight.
+func _try_room(scene: Node, id: int) -> Node:
+	var node: MapNode = RunManager.current_map.get_node(id)
+	var kind: String = MapNode.NodeType.keys()[node.node_type]
+	await _map_ready(scene)
+	scene._on_node_clicked(node)
+	_s1 = _snapshot()
+	var deadline := Time.get_ticks_msec() + 1500
+	while Time.get_ticks_msec() < deadline and get_tree().current_scene == scene:
+		await get_tree().process_frame
+	var became: String = MapNode.NodeType.keys()[node.node_type]
+	print("W f%d %s%s" % [node.floor_num, kind, "" if became == kind else " became " + became])
+	if get_tree().current_scene == scene:
+		print("  OPENED nothing: act ends %s, room open %s, enemies %d, pays %d, relic %s (boss %s)" % [
+			RunManager.pending_act_complete, RunManager.room_open, RunManager.pending_enemies.size(),
+			RunManager.pending_gold_reward, RunManager.pending_relic_reward, RunManager.pending_relic_is_boss])
+		return scene
+	return await _play(await _next_scene(scene))
+
+
+## The later acts' boss, which the map screen builds itself: Camelot's act 2 and act 3.
+func _act_boss_states() -> void:
+	for act in [2, 3]:
+		print("# Camelot's act %d boss, entered" % act)
+		var scene := await _map_state(RULES_SEED, _pledges()[0], {"act": act})
+		var boss := _first_node(MapNode.NodeType.BOSS)
+		_stand_before(boss)
+		scene = await _room(scene, boss)
+		print("S %s" % _streams())
+
+
+## Hallway, elite and boss rewards, with and without The Gracious, and with every relic carried.
+func _reward_states() -> void:
+	var rooms := {MapNode.NodeType.COMBAT: "a hallway fight", MapNode.NodeType.ELITE: "an elite", MapNode.NodeType.BOSS: "the boss"}
+	for worn in [false, true]:
+		for kind in rooms:
+			print("# %s, paid %s" % [rooms[kind], "with The Gracious" if worn else "without it"])
+			var scene := await _map_state(RULES_SEED, _pledges()[0], {"titles": [&"the_gracious"] if worn else []})
+			var id := _first_node(kind, FLOOR_FOR_GOLD if kind != MapNode.NodeType.BOSS else 0)
+			_stand_before(id)
+			scene = await _room(scene, id)
+			print("S %s" % _streams())
+	for weakened in [false, true]:
+		print("# the same elite under the folk pledge, %s" % ("weakened" if weakened else "not weakened"))
+		var scene := await _map_state(RULES_SEED, _pledges()[2])
+		var id := _first_node(MapNode.NodeType.ELITE, FLOOR_FOR_GOLD)
+		RunManager.current_map.get_node(id).weakened = weakened
+		_stand_before(id)
+		scene = await _room(scene, id)
+		print("S %s" % _streams())
+	for kind in [MapNode.NodeType.ELITE, MapNode.NodeType.BOSS]:
+		print("# %s with every relic already carried" % ("an elite" if kind == MapNode.NodeType.ELITE else "the boss"))
+		var scene := await _map_state(RULES_SEED, _pledges()[0], {"all_relics": true})
+		var id := _first_node(kind, FLOOR_FOR_GOLD if kind != MapNode.NodeType.BOSS else 0)
+		_stand_before(id)
+		scene = await _room(scene, id)
+		print("S %s" % _streams())
+
+
+## The shop under each pledge's prices, a discount title worn or not, then carrying relics and
+## provisions, then in another realm.
+func _shop_states() -> void:
+	for pledge in _pledges():
+		for worn in [false, true]:
+			print("# a shop under the %s pledge, %s" % [pledge[0], "King of Camelot worn" if worn else "no discount title"])
+			await _shop_state(pledge, worn, {})
+	print("# a shop carrying relics and provisions already")
+	await _shop_state(_pledges()[0], false, {"carry": true})
+	print("# a shop in Yggdrasil")
+	await _shop_state(_pledges()[0], false, {"realm": &"yggdrasil"})
+
+
+func _shop_state(pledge: Array, worn: bool, opts: Dictionary) -> void:
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), RULES_SEED, opts.get("realm", &"camelot"))
+	RunManager.apply_realm_config(pledge[1])
+	if worn:
+		RunManager.award_title(&"king_of_camelot")
+	if opts.get("carry", false):
+		for name in ["Bram's Briefing", "Neve's Kit", "An Unpicked Banner", "A Rubbed Brass"]:
+			var relic := RelicPool.get_relic_by_name(name)
+			if relic != null:
+				RunManager.relics.append(relic)
+		RunManager.consumables.append(ConsumablePool.get_consumable(&"traveller_salve"))
+		RunManager.consumables.append(ConsumablePool.get_consumable(&"relic_water"))
+	RngManager.loot_rng.seed = SHOP_LOOT_SEED
+	var scene: Control = load(SHOP).instantiate()
+	get_tree().root.add_child(scene)
+	await _frames(2)
+	_print_shop(scene)
+	var note := scene.find_child("Discount", true, false)
+	print("  SHOP discount note %s" % ("none" if note == null else note.text.c_escape()))
+	print("  SHOP greeting %s" % scene.find_child("Greeting", true, false).text.c_escape())
+	print("  S %s" % _streams())
+	await _dispose(scene)
+
+
+## A far map, switched on for this one state: the crossing stepped through, then the far side's rooms.
+func _far_map_state() -> void:
+	print("# a far map: a crossing stepped through, then fights on the far side")
+	MapGenerator.crossing_enabled = true
+	var scene := await _map_state(RULES_SEED, _pledges()[0])
+	var seat := -1
+	for id in RunManager.current_map.nodes:
+		if RunManager.current_map.nodes[id].crossing_to != &"":
+			seat = id
+			break
+	if seat == -1:
+		print("  no crossing on this map")
+	else:
+		_stand_before(seat)
+		scene = await _room(scene, seat)
+		var far: MapData = RunManager.current_map
+		print("  FAR %d nodes, floor base %d, abroad %s" % [far.nodes.size(), far.floor_base, RunManager.is_abroad()])
+		var at: int = far.starting_node_ids[0]
+		for step in 3:
+			scene = await _room(scene, at)
+			var here: MapNode = RunManager.current_map.get_node(at)
+			if _over or here.next_nodes.is_empty():
+				break
+			at = here.next_nodes[0]
+		print("S %s" % _streams())
+	MapGenerator.crossing_enabled = false
 
 
 # --- THE RUN, AS PLAIN VALUES ---
