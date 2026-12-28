@@ -107,6 +107,14 @@ const SHOTS := [
 	{"id": "relic_reward_boss", "scene": "res://scenes/reward/relic_reward_scene.tscn", "hold": 120},
 	{"id": "relic_reward_none", "scene": "res://scenes/reward/relic_reward_scene.tscn", "hold": 120},
 	{"id": "crown_decision_champion", "scene": "res://scenes/camelot/crown_decision_scene.tscn", "hold": 120},
+	{"id": "title_unreadable", "scene": "res://scenes/title/title_screen.tscn", "hold": 120},
+	{"id": "title_other_version", "scene": "res://scenes/title/title_screen.tscn", "hold": 120},
+	{"id": "title_confirm", "scene": "res://scenes/title/title_screen.tscn", "hold": 120},
+	{"id": "title_continue_first", "scene": "res://scenes/title/title_screen.tscn", "hold": 120},
+	{"id": "vn_scene_sendoff", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 180},
+	{"id": "vn_scene_sendoff_end", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 180},
+	{"id": "vn_scene_outcome", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 120},
+	{"id": "vn_scene_fallback", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 180},
 ]
 
 ## Where each group of SHOTS starts. A picture's frame slot follows from its group, size and place in
@@ -563,13 +571,13 @@ func _prepare(id: String) -> void:
 	match id:
 		"splash", "title", "character_select", "settings":
 			pass
-		"title_continue":
+		"title_continue", "title_confirm":
 			# A run saved on the map, which the title offers to continue and says where it stands.
 			_midrun()
 			_midrun_map()
 			RunManager.save_run()
 			RunManager.leave_run()
-		"vn_scene", "vn_scene_choice":
+		"vn_scene", "vn_scene_choice", "vn_scene_outcome":
 			RunManager.start_run(_character, RUN_SEED)
 			RunManager.pending_vn = VNPool.build_camelot_entry()
 		"map_neutral", "event_pool", "rest", "shop", "title_earned_popup":
@@ -715,6 +723,29 @@ func _prepare(id: String) -> void:
 			# The people got to the player first: the crown's longer text and its other refusal.
 			_midrun()
 			RunManager.set_realm_standing(&"camelot", RunManager.PEOPLES_CHAMPION_THRESHOLD + 5)
+		"title_unreadable":
+			# A file the save reader cannot parse.
+			var file := FileAccess.open(RunSave.path, FileAccess.WRITE)
+			file.store_string("this is not a saved run")
+			file.close()
+		"title_other_version":
+			# A save a later (or earlier) build wrote.
+			var cfg := ConfigFile.new()
+			cfg.set_value(RunSave.SECTION, "version", RunSave.VERSION + 1)
+			cfg.set_value(RunSave.SECTION, "run", {})
+			cfg.save(RunSave.path)
+		"title_continue_first":
+			# A run saved before its first step: no map yet, so the report says where Act 1 starts.
+			_midrun()
+			RunManager.save_run()
+			RunManager.leave_run()
+		"vn_scene_sendoff", "vn_scene_sendoff_end":
+			# The first-run send-off: a place named over the panel, then lines with and without a speaker.
+			RunManager.start_run(_character, RUN_SEED)
+			RunManager.pending_vn = VNPool.build_sendoff(_character)
+		"vn_scene_fallback":
+			# Nothing is pending, so the scene shows its own two lines.
+			pass
 		_:
 			push_error("SCREEN PROOF: no state is set for %s" % id)
 
@@ -722,8 +753,14 @@ func _prepare(id: String) -> void:
 ## What a screen is put through once it is in the tree, where its state is reached by using it:
 ## the pledge scene shows its choices through its own skip.
 func _use(id: String, screen: Node) -> void:
-	if id == "vn_scene_choice":
+	if id == "vn_scene_choice" or id == "vn_scene_sendoff_end":
 		screen._skip()
+	elif id == "vn_scene_outcome":
+		# The court's pledge taken: the scene shows the closing line that choice leaves.
+		screen._skip()
+		screen._on_choice(screen._vn.choices[0])
+	elif id == "title_confirm":
+		screen._on_start()
 	elif id == "act_transition_demo":
 		# The screen has asked for the scene change that follows it; the fade is stopped after its
 		# first step, so the change never comes and the picture is of the screen as it waits.
