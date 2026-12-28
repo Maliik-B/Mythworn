@@ -129,6 +129,7 @@ func _ready() -> void:
 	await _test_master_of_game_peek()
 	await _test_catalogue_special_ids()
 	_test_event_resolver()
+	_test_room_rules()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -7606,6 +7607,211 @@ func _test_event_resolver() -> void:
 	_check("the scans that hand the tools their lists find the special ids and the fight keys",
 		ids.has("sword_in_stone") and ids.has("ygg_mound_given") and keys.has("sword_guardian")
 		and keys.has("haugbui_gift"))
+
+
+## A move as one line: its name, its intent, its weight, and each effect's value in order.
+func _move_words(move: EnemyMove) -> String:
+	var parts: PackedStringArray = []
+	for fx in move.effects:
+		if fx is DamageEffect:
+			parts.append("damage %d" % fx.value)
+		elif fx is BlockEffect:
+			parts.append("block %d" % fx.value)
+		elif fx is StatusApplyEffect:
+			parts.append("%s %d%s" % [fx.status_effect.effect_name, fx.value, " self" if fx.apply_to_source else ""])
+	return "%s|%s|%s|%s" % [move.move_name, EnemyMove.IntentType.keys()[move.intent_type], move.weight, ", ".join(parts)]
+
+
+## What a room opens into, with no screen loaded. A Mystery's kind follows its roll at each edge and the
+## roll is one draw on the event stream and no other; a fight pays its base and two a floor and says what
+## follows it; a weakened elite is the same elite at less health and Weak; an empty table leaves nothing
+## pending; an event node on a route with no events is a fight; an armed payoff opens its ambush until
+## it is done; the later acts' bosses are the ones the map screen once built; a Mystery's repaint hook
+## runs after the roll and before the room.
+func _test_room_rules() -> void:
+	print("-- Room rules --")
+	var kind_at := {0.0: MapNode.NodeType.COMBAT, 0.399: MapNode.NodeType.COMBAT,
+		0.4: MapNode.NodeType.EVENT, 0.599: MapNode.NodeType.EVENT, 0.6: MapNode.NodeType.REST,
+		0.799: MapNode.NodeType.REST, 0.8: MapNode.NodeType.SHOP, 0.999: MapNode.NodeType.SHOP}
+	var edges_hold := true
+	for roll in kind_at:
+		edges_hold = edges_hold and RoomRules.mystery_kind(roll) == kind_at[roll]
+	_check("a Mystery's kind follows its roll: fight below 0.4, event below 0.6, rest below 0.8, shop above",
+		edges_hold)
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 62162)
+	RunManager.current_map = MapGenerator.generate(RngManager.map_rng, RunManager.current_realm_id, 1)
+	var map: MapData = RunManager.current_map
+	var node: MapNode = map.get_nodes_on_floor(5)[0]
+	node.node_type = MapNode.NodeType.MYSTERY
+	var probe := RandomNumberGenerator.new()
+	probe.seed = RngManager.event_rng.seed
+	probe.state = RngManager.event_rng.state
+	var expected := RoomRules.mystery_kind(probe.randf())
+	var others: Array = [RngManager.deck_rng.state, RngManager.enemy_rng.state, RngManager.loot_rng.state,
+		RngManager.map_rng.state]
+	RoomRules.roll_mystery(node)
+	_check("a Mystery's roll is one draw on the event stream and none on the others, and sets its kind",
+		node.node_type == expected and RngManager.event_rng.state == probe.state
+		and others == [RngManager.deck_rng.state, RngManager.enemy_rng.state, RngManager.loot_rng.state,
+			RngManager.map_rng.state])
+
+	# The repaint hook: a seed whose roll is a fight, so the room that follows has enemies to field.
+	var fight_seed := 1
+	while true:
+		probe.seed = fight_seed
+		if RoomRules.mystery_kind(probe.randf()) == MapNode.NodeType.COMBAT:
+			break
+		fight_seed += 1
+	node.node_type = MapNode.NodeType.MYSTERY
+	RngManager.event_rng.seed = fight_seed
+	RunManager.pending_enemies.clear()
+	var seen := {}
+	var opened := RoomRules.open(node, func() -> void:
+		seen["type"] = node.node_type
+		seen["pending"] = RunManager.pending_enemies.size())
+	_check("a Mystery calls its repaint after it is a fight and before the fight is set up, then opens it",
+		seen.get("type") == MapNode.NodeType.COMBAT and seen.get("pending") == 0
+		and opened == RoomRules.Opens.COMBAT and not RunManager.pending_enemies.is_empty())
+
+	# What each fight pays at a floor, and what follows it.
+	var pays := true
+	var floors := [0, 5]
+	for f in floors:
+		var at: MapNode = map.get_nodes_on_floor(f)[0]
+		for case in [[MapNode.NodeType.COMBAT, 16, false, false], [MapNode.NodeType.ELITE, 34, true, false],
+				[MapNode.NodeType.BOSS, 50, true, true]]:
+			at.node_type = case[0]
+			RunManager.pending_act_complete = false
+			var answer := RoomRules.open(at)
+			pays = pays and answer == RoomRules.Opens.COMBAT and RunManager.pending_gold_reward == case[1] + 2 * f \
+				and RunManager.pending_relic_reward == case[2] and RunManager.pending_relic_is_boss == case[3] \
+				and RunManager.pending_act_complete == case[3] and not RunManager.pending_enemies.is_empty()
+	_check("a hallway fight pays 16, an elite 34 and the boss 50, and two more a floor; the elite and the boss add a relic and the boss ends the act",
+		pays)
+	map.floor_base = 10
+	node.node_type = MapNode.NodeType.COMBAT
+	RoomRules.open(node)
+	_check("a far map's depth counts: the same room on a map ten floors in pays two a floor more",
+		RunManager.pending_gold_reward == 16 + 2 * (10 + node.floor_num))
+	map.floor_base = 0
+
+	# A weakened elite is the same elite, with less health and Weak 2 to start.
+	EnemyPool.reset_encounter_state()
+	RngManager.enemy_rng.seed = 5150
+	var plain := RoomRules.elite_encounter(false)
+	EnemyPool.reset_encounter_state()
+	RngManager.enemy_rng.seed = 5150
+	var weak := RoomRules.elite_encounter(true)
+	_check("a weakened elite is the same elite at less health, with Weak 2 to start and a plain one with nothing",
+		plain.size() == 1 and weak.size() == 1 and plain[0].enemy_name == weak[0].enemy_name
+		and weak[0].max_health < plain[0].max_health and plain[0].starting_statuses.is_empty()
+		and weak[0].starting_statuses.size() == 1 and weak[0].starting_statuses[0][0] == StatusEffects.WEAK
+		and weak[0].starting_statuses[0][1] == 2)
+
+	# An empty table: nothing pending, the act unfinished, the room not left open.
+	RunManager.pending_enemies.clear()
+	RunManager.pending_act_complete = true
+	RunManager.pending_gold_reward = 0
+	RunManager.room_open = true
+	var empty: Array[EnemyData] = []
+	_check("an empty table opens nothing and leaves no fight pending, the act unfinished and the room closed",
+		RoomRules.start_combat(empty, 30, true, true) == RoomRules.Opens.NOTHING
+		and RunManager.pending_enemies.is_empty() and not RunManager.pending_act_complete
+		and not RunManager.room_open and RunManager.pending_gold_reward == 0)
+
+	# Event nodes: a giver's plea, a scripted beat, a route with events, one with none.
+	var ev: MapNode = map.get_nodes_on_floor(3)[0]
+	ev.node_type = MapNode.NodeType.EVENT
+	ev.quest_giver_id = &"raiders"
+	RunManager.pending_special_event = &""
+	var plea := RoomRules.open(ev)
+	var plea_id := RunManager.pending_special_event
+	ev.quest_giver_id = &""
+	ev.scripted_event_id = &"master_of_game"
+	RunManager.pending_special_event = &""
+	var scripted := RoomRules.open(ev)
+	var scripted_id := RunManager.pending_special_event
+	ev.scripted_event_id = &""
+	RunManager.pending_special_event = &""
+	var plain_event := RoomRules.open(ev)
+	_check("an event node opens its giver's plea, its scripted beat, or an event from the pool with none pending",
+		plea == RoomRules.Opens.EVENT and plea_id == &"raider_plea" and scripted == RoomRules.Opens.EVENT
+		and scripted_id == &"master_of_game" and plain_event == RoomRules.Opens.EVENT
+		and RunManager.pending_special_event == &"")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 62162, &"yggdrasil")
+	RunManager.current_map = MapGenerator.generate(RngManager.map_rng, RunManager.current_realm_id, 1)
+	var far_event: MapNode = RunManager.current_map.get_nodes_on_floor(2)[0]
+	far_event.node_type = MapNode.NodeType.EVENT
+	RunManager.pending_enemies.clear()
+	_check("an event node on a route with no events is a fight, paying as a hallway fight does",
+		RoomRules.open(far_event) == RoomRules.Opens.COMBAT and not RunManager.pending_enemies.is_empty()
+		and RunManager.pending_gold_reward == 16 + 2 * far_event.floor_num)
+	var stone: MapNode = RunManager.current_map.get_nodes_on_floor(3)[0]
+	stone.node_type = MapNode.NodeType.SWORD_IN_STONE
+	RunManager.pending_special_event = &""
+	_check("the Sword opens its event, a rest a rest and a shop a shop",
+		RoomRules.open(stone) == RoomRules.Opens.EVENT and RunManager.pending_special_event == &"sword_in_stone"
+		and RoomRules.open(_node_of(MapNode.NodeType.REST)) == RoomRules.Opens.REST
+		and RoomRules.open(_node_of(MapNode.NodeType.SHOP)) == RoomRules.Opens.SHOP)
+
+	# An armed payoff routes to its ambush until the hunt is done.
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 62162)
+	RunManager.current_map = MapGenerator.generate(RngManager.map_rng, RunManager.current_realm_id, 1)
+	var payoff: MapNode = RunManager.current_map.get_nodes_on_floor(4)[0]
+	payoff.node_type = MapNode.NodeType.COMBAT
+	payoff.quest_payoff_id = &"raiders"
+	var unarmed := not RoomRules.is_payoff_armed(payoff)
+	RunManager.arm_quest(&"raiders")
+	RunManager.pending_special_event = &""
+	var armed := RoomRules.is_payoff_armed(payoff)
+	var ambush := RoomRules.open(payoff)
+	var ambush_id := RunManager.pending_special_event
+	RunManager.complete_quest(&"raiders")
+	RunManager.pending_special_event = &""
+	var done := RoomRules.open(payoff)
+	_check("an armed payoff opens its ambush event, and the node is its own kind again once the hunt is done",
+		unarmed and armed and ambush == RoomRules.Opens.EVENT and ambush_id == &"raider_ambush"
+		and done == RoomRules.Opens.COMBAT and RunManager.pending_special_event == &""
+		and RoomRules.ambush_event(&"campfire") == &"campfire_ambush" and RoomRules.ambush_event(&"x") == &"")
+
+	# The act bosses: Sir Caedmon in act one, the map screen's placeholders in acts two and three.
+	var boss1 := RoomRules.boss_encounter()
+	RunManager.current_act = 2
+	var boss2 := RoomRules.boss_encounter()
+	RunManager.current_act = 3
+	var boss3 := RoomRules.boss_encounter()
+	RunManager.current_act = 1
+	var warden := ["Soul Rend|ATTACK|2.0|damage 12", "Dark Barrier|DEFEND|1.0|block 18, Strength 2 self",
+		"Annihilate|ATTACK|0.3|damage 30", "Wither|DEBUFF|0.7|Weak 2, Poison 4"]
+	var ends := ["Unravel|ATTACK|2.0|damage 15", "Rewrite|DEFEND|0.8|block 25, Strength 3 self",
+		"Erase|ATTACK|0.25|damage 40", "Silence|DEBUFF|0.6|Weak 3, Vulnerable 2"]
+	var warden_moves: Array = []
+	for m in boss2[0].moves:
+		warden_moves.append(_move_words(m))
+	var end_moves: Array = []
+	for m in boss3[0].moves:
+		end_moves.append(_move_words(m))
+	_check("act one's boss is Sir Caedmon; act two's is the Hollow Warden and act three's Fable's End, with the moves they had",
+		boss1.size() == 1 and boss1[0].enemy_name == "Sir Caedmon"
+		and boss2.size() == 1 and boss2[0].enemy_name == "Hollow Warden" and boss2[0].max_health == 180
+		and warden_moves == warden
+		and boss3.size() == 1 and boss3[0].enemy_name == "Fable's End" and boss3[0].max_health == 250
+		and end_moves == ends)
+	RunManager.pending_enemies.clear()
+	RunManager.pending_special_event = &""
+	RunManager.pending_act_complete = false
+	RunManager.pending_gold_reward = 0
+	RunManager.pending_relic_reward = false
+	RunManager.pending_relic_is_boss = false
+	RunManager.room_open = false
+
+
+## A bare node of a kind, for a check that only needs the room's kind.
+func _node_of(kind: MapNode.NodeType) -> MapNode:
+	var n := MapNode.new()
+	n.node_type = kind
+	return n
 
 
 ## R9: an event's page keeps its story. The opening stays when a choice is taken, the choice stays as a

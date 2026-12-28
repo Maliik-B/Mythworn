@@ -1954,47 +1954,18 @@ func _enter_node(node: MapNode) -> void:
 ## _enter_node's and has already happened, so a Mystery that turns into another kind opens that kind
 ## here without stepping onto its node a second time.
 func _open_room(node: MapNode) -> void:
-	# Armed questline payoff: route to the quest's ambush instead of this node's normal type.
-	# (The node looked ordinary until a plea/campfire armed it; now it pays off.)
-	if _is_quest_payoff_armed(node) and not RunManager.is_quest_completed(node.quest_payoff_id):
-		RunManager.pending_special_event = _quest_ambush_event(node.quest_payoff_id)
-		SceneTransition.change_scene("res://scenes/event/event_scene.tscn")
-		return
-
-	# On a realm's own map this is the node's floor; on a far map, how deep into the act it counts.
-	var act_floor: int = RunManager.current_map.act_floor(node)
-	match node.node_type:
-		MapNode.NodeType.COMBAT:
-			_start_combat(_combat_encounter(act_floor), 16 + act_floor * 2)
-		MapNode.NodeType.ELITE:
-			_start_combat(_elite_encounter(node.weakened), 34 + act_floor * 2, true, false)
-		MapNode.NodeType.BOSS:
-			RunManager.pending_act_complete = true
-			_start_combat(_boss_encounter(), 50 + act_floor * 2, true, true)
-		MapNode.NodeType.REST:
+	# RoomRules decides what the room is and sets the run up for it; a Mystery that turns into
+	# another kind is repainted as that kind before the kind opens. The scene it asks for is this
+	# screen's to change to.
+	match RoomRules.open(node, _update_node_visual.bind(node)):
+		RoomRules.Opens.COMBAT:
+			SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
+		RoomRules.Opens.EVENT:
+			SceneTransition.change_scene("res://scenes/event/event_scene.tscn")
+		RoomRules.Opens.REST:
 			SceneTransition.change_scene("res://scenes/rest/rest_scene.tscn")
-		MapNode.NodeType.MYSTERY:
-			_handle_mystery(node)
-		MapNode.NodeType.SHOP:
+		RoomRules.Opens.SHOP:
 			SceneTransition.change_scene("res://scenes/shop/shop_scene.tscn")
-		MapNode.NodeType.EVENT:
-			# A quest-giver event node routes to its plea, a scripted node (the Master of Game) to
-			# its own event; ordinary event nodes pull from the random pool.
-			if node.quest_giver_id != &"":
-				RunManager.pending_special_event = &"raider_plea"
-			elif node.scripted_event_id != &"":
-				RunManager.pending_special_event = node.scripted_event_id
-			elif not EventPool.has_events(RunManager.current_realm_id, RunManager.realm_config.route_id):
-				# A route with no events yet: the node is a fight instead of an empty scene.
-				_start_combat(_combat_encounter(act_floor), 16 + act_floor * 2)
-				return
-			SceneTransition.change_scene("res://scenes/event/event_scene.tscn")
-		MapNode.NodeType.SWORD_IN_STONE:
-			# Reuse the event scene with a flag: Excalibur is a one-shot event
-			# routed through a special path. event_scene reads the flag and renders
-			# the Sword-in-the-Stone content instead of pulling from EventPool.
-			RunManager.pending_special_event = &"sword_in_stone"
-			SceneTransition.change_scene("res://scenes/event/event_scene.tscn")
 
 
 ## Steps through a crossing, or takes a far map's way back. The map scene reloads onto whichever map
@@ -2003,36 +1974,6 @@ func _take_crossing(node: MapNode, way_back: bool) -> void:
 	var crossed := RunManager.return_from_crossing() if way_back else RunManager.cross_to(node.crossing_to)
 	if crossed:
 		SceneTransition.change_scene("res://scenes/map/map_scene.tscn")
-
-
-func _start_combat(enemies: Array[EnemyData], gold_reward: int = 0,
-		relic_reward: bool = false, is_boss: bool = false) -> void:
-	# An empty table has already said so loudly. Opening a fight against nobody would hide that.
-	if enemies.is_empty():
-		RunManager.pending_act_complete = false
-		RunManager.room_open = false
-		return
-	RunManager.pending_enemies.clear()
-	for e in enemies:
-		RunManager.pending_enemies.append(e)
-	RunManager.pending_gold_reward = gold_reward
-	RunManager.pending_relic_reward = relic_reward
-	RunManager.pending_relic_is_boss = is_boss
-	SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-
-
-func _handle_mystery(node: MapNode) -> void:
-	var roll = RngManager.event_rng.randf()
-	if roll < 0.4:
-		node.node_type = MapNode.NodeType.COMBAT
-	elif roll < 0.6:
-		node.node_type = MapNode.NodeType.EVENT
-	elif roll < 0.8:
-		node.node_type = MapNode.NodeType.REST
-	else:
-		node.node_type = MapNode.NodeType.SHOP
-	_update_node_visual(node)
-	_open_room(node)
 
 
 func _update_node_visual(node: MapNode) -> void:
@@ -2148,7 +2089,7 @@ func _pledge_swap_cb(btn: Button, node: MapNode) -> Callable:
 ## True if `node` is the payoff for a questline the player has armed. Drives its glyph,
 ## landmark brightness, and routing. Independent of completion (a done payoff keeps its mark).
 func _is_quest_payoff_armed(node: MapNode) -> bool:
-	return node.quest_payoff_id != &"" and RunManager.is_quest_active(node.quest_payoff_id)
+	return RoomRules.is_payoff_armed(node)
 
 
 ## The payoff node for the given questline on the current map, or null (none placed / unknown).
@@ -2229,16 +2170,6 @@ func _quest_payoff_tooltip(quest_id: StringName) -> String:
 	return "Something waits here."
 
 
-## The special-event id a questline's payoff node routes to when entered, keyed by quest id.
-func _quest_ambush_event(quest_id: StringName) -> StringName:
-	match quest_id:
-		&"raiders":
-			return &"raider_ambush"
-		&"campfire":
-			return &"campfire_ambush"
-	return &""
-
-
 ## Where a transient toast sits. Objective reveals clear the floating header at the top;
 ## a title spending itself wants the bottom, clear of the map it has just changed.
 enum ToastAnchor { TOP, BOTTOM }
@@ -2304,133 +2235,6 @@ func _show_quest_toast(text: String) -> void:
 	toast.add_theme_font_size_override("font_size", QUEST_TOAST_SIZE)
 	toast.add_theme_constant_override("outline_size", QUEST_TOAST_OUTLINE)
 	toast.get_parent().z_index = MapFlourish.ABOVE_Z
-
-
-# ============================================================
-# ENCOUNTER GENERATION
-# ============================================================
-
-func _combat_encounter(floor_num: int) -> Array[EnemyData]:
-	# Camelot's regular roster + encounter pairings live in EnemyPool; the realm-config
-	# difficulty knob (set by the realm-entry VN: court vs common folk) scales every
-	# encounter this run.
-	return EnemyPool.get_combat_encounter(floor_num, RunManager.realm_config.enemy_difficulty_mult)
-
-
-# Folk's weakened elites keep their rewards but fight at a power nerf (reduced stats via a
-# lower difficulty mult) and start Weak: a real, felt debuff behind the "weakened" badge.
-const WEAKENED_ELITE_POWER := 0.7
-const WEAKENED_ELITE_WEAK := 2
-
-func _elite_encounter(weakened := false) -> Array[EnemyData]:
-	var mult := RunManager.realm_config.enemy_difficulty_mult
-	if weakened:
-		mult *= WEAKENED_ELITE_POWER
-	var enc := EnemyPool.get_elite_encounter(mult)
-	if weakened:
-		for e in enc:
-			e.starting_statuses.append([StatusEffects.WEAK, WEAKENED_ELITE_WEAK])
-	return enc
-
-
-func _boss_encounter() -> Array[EnemyData]:
-	# The route's table answers for the boss (Act 1 of Camelot is Sir Caedmon) and refuses loudly if
-	# it has none. Camelot's Acts 2-3 are out of demo scope and keep their legacy placeholder bosses
-	# until those acts get built; no other realm falls through to them.
-	if RunManager.current_act <= 1 or RunManager.current_realm_id != &"camelot":
-		return EnemyPool.get_boss(RunManager.realm_config.enemy_difficulty_mult)
-	var result: Array[EnemyData] = []
-	result.append(_make_boss())
-	return result
-
-
-# ============================================================
-# ENEMY TEMPLATES
-# ============================================================
-
-func _make_boss() -> EnemyData:
-	# Placeholder bosses for Acts 2-3 (out of demo scope). Act 1 is Sir Caedmon,
-	# built in EnemyPool and routed via _boss_encounter, so this is never called
-	# for act <= 1.
-	var act = RunManager.current_act
-	var e = EnemyData.new()
-
-	if act == 2:
-		e.enemy_name = "Hollow Warden"
-		e.max_health = 180
-		var m1 = EnemyMove.new()
-		m1.move_name = "Soul Rend"
-		m1.intent_type = EnemyMove.IntentType.ATTACK
-		m1.effects.assign([_fx_damage(12)])
-		m1.weight = 2.0
-		var m2 = EnemyMove.new()
-		m2.move_name = "Dark Barrier"
-		m2.intent_type = EnemyMove.IntentType.DEFEND
-		m2.effects.assign([_fx_block(18), _fx_self_status(StatusEffects.STRENGTH, 2)])
-		m2.weight = 1.0
-		var m3 = EnemyMove.new()
-		m3.move_name = "Annihilate"
-		m3.intent_type = EnemyMove.IntentType.ATTACK
-		m3.effects.assign([_fx_damage(30)])
-		m3.weight = 0.3
-		var m4 = EnemyMove.new()
-		m4.move_name = "Wither"
-		m4.intent_type = EnemyMove.IntentType.DEBUFF
-		m4.effects.assign([_fx_status(StatusEffects.WEAK, 2), _fx_status(StatusEffects.POISON, 4)])
-		m4.weight = 0.7
-		e.moves.assign([m1, m2, m3, m4])
-	else:
-		e.enemy_name = "Fable's End"
-		e.max_health = 250
-		var m1 = EnemyMove.new()
-		m1.move_name = "Unravel"
-		m1.intent_type = EnemyMove.IntentType.ATTACK
-		m1.effects.assign([_fx_damage(15)])
-		m1.weight = 2.0
-		var m2 = EnemyMove.new()
-		m2.move_name = "Rewrite"
-		m2.intent_type = EnemyMove.IntentType.DEFEND
-		m2.effects.assign([_fx_block(25), _fx_self_status(StatusEffects.STRENGTH, 3)])
-		m2.weight = 0.8
-		var m3 = EnemyMove.new()
-		m3.move_name = "Erase"
-		m3.intent_type = EnemyMove.IntentType.ATTACK
-		m3.effects.assign([_fx_damage(40)])
-		m3.weight = 0.25
-		var m4 = EnemyMove.new()
-		m4.move_name = "Silence"
-		m4.intent_type = EnemyMove.IntentType.DEBUFF
-		m4.effects.assign([_fx_status(StatusEffects.WEAK, 3), _fx_status(StatusEffects.VULNERABLE, 2)])
-		m4.weight = 0.6
-		e.moves.assign([m1, m2, m3, m4])
-
-	return e
-
-
-# -- Effect factory helpers --
-
-func _fx_damage(v: int) -> DamageEffect:
-	var e = DamageEffect.new()
-	e.value = v
-	return e
-
-func _fx_block(v: int) -> BlockEffect:
-	var e = BlockEffect.new()
-	e.value = v
-	return e
-
-func _fx_status(effect: StatusEffectData, stacks: int) -> StatusApplyEffect:
-	var e = StatusApplyEffect.new()
-	e.status_effect = effect
-	e.value = stacks
-	return e
-
-func _fx_self_status(effect: StatusEffectData, stacks: int) -> StatusApplyEffect:
-	var e = StatusApplyEffect.new()
-	e.status_effect = effect
-	e.value = stacks
-	e.apply_to_source = true
-	return e
 
 
 # ============================================================
