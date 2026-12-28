@@ -10,10 +10,13 @@ extends CanvasLayer
 const HOLD_TIMEOUT := 4.0  # seconds before auto-dismiss
 const ANIMATE_IN_DURATION := 0.4
 const ANIMATE_OUT_DURATION := 0.25
-const CARD_W := 340.0       # fixed width; the card grows downward on hover only
+## The card's layout; `_present_card` makes one per title and fills in what the title decides.
+const CARD_SCENE := preload("res://scripts/autoloads/title_earned_card.tscn")
+const CARD_W := 340.0       # fixed width, in the card's scene file; the card grows downward on hover only
 const MARGIN := 24.0        # inset from the top-right corner
 ## Shown under the title's name when it was earned with both slots full, so the player knows it was
-## kept and not put on. A title earned into a free slot is worn at once and gets no line.
+## kept and not put on. A title earned into a free slot is worn at once and gets no line. The card's
+## scene file holds the same words.
 const KEPT_LINE := "It is known, not worn, because you already hold two titles. Swap them at a rest site."
 
 var _root: Control
@@ -78,74 +81,30 @@ func _present_card(title_id: StringName) -> void:
 	# combat content. Collapsed by default; the full description appears only while
 	# the player hovers (at their discretion), and it grows downward, never over the
 	# text they might be reading.
-	var card = PanelContainer.new()
-	card.mouse_filter = Control.MOUSE_FILTER_STOP
-	card.custom_minimum_size = Vector2(CARD_W, 0)
-	card.set_anchors_preset(Control.PRESET_TOP_LEFT)
-
-	var style = StyleBoxFlat.new()
-	style.bg_color = Color(0.09, 0.08, 0.13, 0.96)
-	style.set_corner_radius_all(8)
-	style.set_border_width_all(3)
+	# One card is made for each title, from its scene file: two can be alive at once (one on its way
+	# out and the next in), and the border takes the title's own colour, so the card's style is its own.
+	var card: PanelContainer = CARD_SCENE.instantiate()
+	var style := card.get_theme_stylebox("panel") as StyleBoxFlat
 	style.border_color = data.accent_color
-	style.content_margin_left = 18
-	style.content_margin_right = 18
-	style.content_margin_top = 12
-	style.content_margin_bottom = 12
-	card.add_theme_stylebox_override("panel", style)
-
-	var vbox = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 3)
-	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	card.add_child(vbox)
 
 	# Badge: "TITLE EARNED" in accent color
-	var badge = Label.new()
-	badge.text = "✦ TITLE EARNED"
-	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	badge.add_theme_font_size_override("font_size", 12)
+	var badge: Label = card.get_node("%Badge")
 	badge.add_theme_color_override("font_color", data.accent_color)
-	vbox.add_child(badge)
 
 	# Title name (Original tier name: players see the title's "true" name when earning)
-	var name_lbl = Label.new()
+	var name_lbl: Label = card.get_node("%NameLabel")
 	name_lbl.text = data.original_name
-	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	name_lbl.add_theme_font_size_override("font_size", 22)
-	name_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.85))
-	vbox.add_child(name_lbl)
 
-	# Only a title that was not put on says so: always visible, not a hover detail.
-	if not RunManager.active_title_slots.has(title_id):
-		var kept_lbl = Label.new()
-		kept_lbl.name = "KeptLine"
-		kept_lbl.text = KEPT_LINE
-		kept_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		kept_lbl.add_theme_font_size_override("font_size", 13)
-		kept_lbl.add_theme_color_override("font_color", Color(0.72, 0.7, 0.64))
-		kept_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-		kept_lbl.custom_minimum_size.x = CARD_W - 40
-		vbox.add_child(kept_lbl)
+	# Only a title that was not put on says so: always visible, not a hover detail. The file holds
+	# the line; a title worn at once has none, so it is freed before the card enters the tree.
+	if RunManager.active_title_slots.has(title_id):
+		card.get_node("%KeptLine").free()
 
 	# Description (Original tier flavor), hidden until hover.
-	var desc_lbl = Label.new()
+	var desc_lbl: Label = card.get_node("%Description")
 	desc_lbl.text = data.original_description
-	desc_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	desc_lbl.add_theme_font_size_override("font_size", 13)
-	desc_lbl.add_theme_color_override("font_color", Color(0.72, 0.7, 0.64))
-	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	desc_lbl.custom_minimum_size.x = CARD_W - 40
-	desc_lbl.visible = false
-	vbox.add_child(desc_lbl)
 
-	# Hint
-	var hint = Label.new()
-	hint.name = "Hint"
-	hint.text = "hover for details · click to dismiss"
-	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hint.add_theme_font_size_override("font_size", 10)
-	hint.add_theme_color_override("font_color", Color(0.5, 0.47, 0.44))
-	vbox.add_child(hint)
+	var hint: Label = card.get_node("%Hint")
 
 	_root.add_child(card)
 	_live_card = card

@@ -105,6 +105,7 @@ func _ready() -> void:
 	_test_scene_argument_forms()
 	_test_pause_menu_settings()
 	_test_pause_menu_in_scene_file()
+	_test_title_earned_card_in_scene_file()
 	await _test_mute()
 	await _test_vn_setting_lines()
 	await _test_character_select_deck_count()
@@ -2458,6 +2459,71 @@ func _test_pause_menu_in_scene_file() -> void:
 	get_tree().root.remove_child(menu)
 	menu.free()
 	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+
+
+## The title popup's card is a scene file made once for each title. The file holds the card's five labels,
+## the kept line shown and the description hidden; two cards made one after the other keep the border
+## colour of their own title; a card for a title worn at once has no kept line and one for a title kept
+## has it, in the file's place.
+func _test_title_earned_card_in_scene_file() -> void:
+	var file := load("res://scripts/autoloads/title_earned_card.tscn") as PackedScene
+	var made: PanelContainer = file.instantiate()
+	var labels := made.find_children("*", "Label", true, false)
+	var names: Array[String] = []
+	for label in labels:
+		names.append(String(label.name))
+	_check("the title card's scene file holds its five labels (%s)" % str(names),
+		names == ["Badge", "NameLabel", "KeptLine", "Description", "Hint"])
+	_check("the file shows the kept line, in the third place and with the words the popup names, and hides the description",
+		made.get_node("%KeptLine").visible and made.get_node("%KeptLine").get_index() == 2
+		and made.get_node("%KeptLine").text == TitleEarnedPopup.KEPT_LINE and not made.get_node("%Description").visible
+		and made.custom_minimum_size.x == TitleEarnedPopup.CARD_W)
+	var second: PanelContainer = file.instantiate()
+	_check("each card made from the file has a border style of its own",
+		made.get_theme_stylebox("panel") != second.get_theme_stylebox("panel"))
+	made.free()
+	second.free()
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4261)
+	var live_before = TitleEarnedPopup._live_card
+	var showing_before: bool = TitleEarnedPopup._showing
+	TitleEarnedPopup.hold()
+	RunManager.award_title(&"swords_bearer")
+	RunManager.award_title(&"the_gracious")
+	RunManager.award_title(&"the_merciful")
+	var cards: Array = []
+	for id in [&"swords_bearer", &"the_gracious", &"the_merciful"]:
+		TitleEarnedPopup._present_card(id)
+		cards.append(TitleEarnedPopup._live_card)
+	var accents: Array[Color] = []
+	for id in [&"swords_bearer", &"the_gracious"]:
+		accents.append(TitlePool.get_title(id).accent_color)
+	_check("two cards made one after the other keep the border colour of their own title",
+		accents[0] != accents[1]
+		and (cards[0].get_theme_stylebox("panel") as StyleBoxFlat).border_color == accents[0]
+		and (cards[1].get_theme_stylebox("panel") as StyleBoxFlat).border_color == accents[1]
+		and cards[0].get_theme_stylebox("panel") != cards[1].get_theme_stylebox("panel"))
+	_check("a card for a title worn at once has four labels and no kept line, and one for a title kept has five",
+		cards[0].find_children("*", "Label", true, false).size() == 4 and cards[0].find_child("KeptLine", true, false) == null
+		and cards[2].find_children("*", "Label", true, false).size() == 5 and cards[2].find_child("KeptLine", true, false) != null)
+	_check("a card names its title, in its badge's colour, and holds its description hidden until the pointer is over it",
+		(cards[0].get_node("%NameLabel") as Label).text == TitlePool.get_title(&"swords_bearer").original_name
+		and (cards[0].get_node("%Badge") as Label).get_theme_color("font_color") == accents[0]
+		and (cards[0].get_node("%Description") as Label).text == TitlePool.get_title(&"swords_bearer").original_description
+		and not cards[0].get_node("%Description").visible)
+	cards[0].mouse_entered.emit()
+	_check("the pointer over a card opens its description and changes the hint, and leaving closes both",
+		cards[0].get_node("%Description").visible and cards[0].get_node("%Hint").text == "click to dismiss")
+	cards[0].mouse_exited.emit()
+	_check("the card's hint and description return as they were once the pointer leaves",
+		not cards[0].get_node("%Description").visible and cards[0].get_node("%Hint").text == "hover for details \u00b7 click to dismiss")
+	for card in cards:
+		card.queue_free()
+	TitleEarnedPopup._queue.clear()
+	TitleEarnedPopup._held = false
+	TitleEarnedPopup._live_card = live_before
+	TitleEarnedPopup._showing = showing_before
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 4260)
 
 
 ## The pause menu's four settings controls are the game's settings: each handler changes the profile's value
