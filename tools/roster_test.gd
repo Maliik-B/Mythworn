@@ -131,6 +131,8 @@ func _ready() -> void:
 	_test_event_resolver()
 	_test_room_rules()
 	_test_shop_stock()
+	_test_reward_offers()
+	_test_room_numbers()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -8578,6 +8580,149 @@ func _test_shop_stock() -> void:
 		same)
 	_check("rolling a shop's stock leaves the loot stream where the screen leaves it and moves no other",
 		same_stream)
+
+
+## What a reward offers, with no screen loaded. A card reward shows three cards and a fourth with The
+## Gracious worn, from the boss pool after a boss and the hallway pool otherwise; the cards an event
+## page offers follow its school; a relic reward shows three, or the boss's; and each is the offer the
+## reward screen rolls on the same loot seed. Asking whether a relic remains costs the one draw the
+## fight screen has always spent on it, and is false once every relic is carried.
+func _test_reward_offers() -> void:
+	print("-- Reward offers --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 80808)
+	_check("a card reward offers three cards before anything widens it",
+		RewardOffers.card_count() == 3 and RewardOffers.card_choices(false).size() == 3)
+	var card_scene: PackedScene = load("res://scenes/reward/card_reward_scene.tscn")
+	var relic_scene: PackedScene = load("res://scenes/reward/relic_reward_scene.tscn")
+	var cards_match := true
+	for worn in [false, true]:
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), 80808)
+		if worn:
+			RunManager.award_title(&"the_gracious")
+		cards_match = cards_match and RewardOffers.card_count() == (4 if worn else 3)
+		for boss in [false, true]:
+			RngManager.loot_rng.seed = 6161
+			var offer := RewardOffers.card_choices(boss)
+			var state_after: int = RngManager.loot_rng.state
+			RunManager.pending_act_complete = boss
+			RunManager.pending_gold_reward = 0
+			RngManager.loot_rng.seed = 6161
+			var screen: Control = card_scene.instantiate()
+			get_tree().root.add_child(screen)
+			var names: Array = []
+			for c in offer:
+				names.append(c.card_name)
+			var screen_names: Array = []
+			for c in screen.card_choices:
+				screen_names.append(c.card_name)
+			cards_match = cards_match and names == screen_names and offer.size() == RewardOffers.card_count() \
+				and RngManager.loot_rng.state == state_after
+			screen.free()
+			RunManager.pending_act_complete = false
+	_check("the card offer is the card reward screen's on the same loot seed, hallway and boss, with and without The Gracious",
+		cards_match)
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 80808)
+	var schools_hold := true
+	for school in [&"", &"primary", &"secondary"]:
+		RngManager.loot_rng.seed = 7272
+		var offer := RewardOffers.school_card_choices(school)
+		RngManager.loot_rng.seed = 7272
+		var direct: Array[CardData]
+		if school == &"primary":
+			direct = CardPool.get_school_reward_choices(RngManager.loot_rng, CardData.PersonalityType.PRIMARY, 3)
+		elif school == &"secondary":
+			direct = CardPool.get_school_reward_choices(RngManager.loot_rng, CardData.PersonalityType.SECONDARY, 3)
+		else:
+			direct = CardPool.get_reward_choices(RngManager.loot_rng, 3)
+		var same_cards := offer.size() == direct.size()
+		for i in mini(offer.size(), direct.size()):
+			same_cards = same_cards and offer[i].card_name == direct[i].card_name
+		schools_hold = schools_hold and same_cards and offer.size() == 3
+	_check("an event page's card offer follows its school, and is mixed for none",
+		schools_hold)
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 80808)
+	var relics_match := true
+	for boss in [false, true]:
+		RngManager.loot_rng.seed = 5353
+		var offer := RewardOffers.relic_choices(boss)
+		var state_after: int = RngManager.loot_rng.state
+		RunManager.pending_relic_is_boss = boss
+		RngManager.loot_rng.seed = 5353
+		var screen: Control = relic_scene.instantiate()
+		get_tree().root.add_child(screen)
+		var names: Array = []
+		for r in offer:
+			names.append(r.relic_name)
+		var screen_names: Array = []
+		for r in screen.relic_choices:
+			screen_names.append(r.relic_name)
+		var all_boss := true
+		for r in offer:
+			all_boss = all_boss and r.rarity == RelicData.RelicRarity.BOSS
+		relics_match = relics_match and names == screen_names and RngManager.loot_rng.state == state_after \
+			and offer.size() == 3 and all_boss == boss
+		screen.free()
+		RunManager.pending_relic_is_boss = false
+	_check("a relic reward offers three relics, the boss's from the boss pool, and is the relic screen's on the same loot seed",
+		relics_match)
+
+	# Asking whether a relic remains rolls one offer and keeps none.
+	RngManager.loot_rng.seed = 9494
+	var probe := RandomNumberGenerator.new()
+	probe.seed = 9494
+	RelicPool.get_reward_choices(probe, 3, RunManager.get_owned_relic_names())
+	var others: Array = [RngManager.deck_rng.state, RngManager.enemy_rng.state, RngManager.event_rng.state,
+		RngManager.map_rng.state]
+	var asked := RewardOffers.has_relic_offer(false)
+	_check("asking whether a relic remains spends one offer's draws on the loot stream, and no other",
+		asked and RngManager.loot_rng.state == probe.state
+		and others == [RngManager.deck_rng.state, RngManager.enemy_rng.state, RngManager.event_rng.state,
+			RngManager.map_rng.state])
+	for relic in RelicPool._build_pool():
+		RunManager.relics.append(relic)
+	_check("with every relic carried there is no relic offer, hallway or boss",
+		not RewardOffers.has_relic_offer(false) and not RewardOffers.has_relic_offer(true))
+	RunManager.relics.clear()
+
+
+## The numbers around the rooms, with no screen loaded. A rest restores 30 percent of max HP and no more
+## than is missing, and the heal asks for the whole share; which liaison sees a returning run off is
+## one coin on the event stream and nothing else, and both come up.
+func _test_room_numbers() -> void:
+	print("-- Rest and send-off --")
+	var kept_hp: int = RunManager.current_hp
+	var kept_max: int = RunManager.max_hp
+	var heals := true
+	for case in [[80, 40, 24], [80, 56, 24], [80, 70, 10], [80, 76, 4], [80, 80, 0], [75, 30, 22],
+			[75, 60, 15], [75, 74, 1], [75, 75, 0]]:
+		RunManager.max_hp = case[0]
+		RunManager.current_hp = case[1]
+		heals = heals and RoomRules.rest_heal_amount() == case[2] \
+			and RoomRules.rest_heal_ask() == int(case[0] * 0.3)
+	_check("a rest shows 30 percent of max HP, held to what is missing, and asks the heal for the whole share",
+		heals)
+	RunManager.current_hp = kept_hp
+	RunManager.max_hp = kept_max
+
+	var seen := {}
+	var by_coin := true
+	var others_still := true
+	for seed_value in range(1, 13):
+		RngManager.event_rng.seed = seed_value
+		var probe := RandomNumberGenerator.new()
+		probe.seed = seed_value
+		var expect: StringName = &"neve" if probe.randi() % 2 == 0 else &"bram"
+		var others: Array = [RngManager.deck_rng.state, RngManager.enemy_rng.state, RngManager.loot_rng.state,
+			RngManager.map_rng.state]
+		var chosen := RoomRules.send_off_liaison()
+		seen[chosen] = true
+		by_coin = by_coin and chosen == expect and RngManager.event_rng.state == probe.state
+		others_still = others_still and others == [RngManager.deck_rng.state, RngManager.enemy_rng.state,
+			RngManager.loot_rng.state, RngManager.map_rng.state]
+	_check("the liaison who sees a returning run off is one coin on the event stream, and either can come up",
+		by_coin and others_still and seen.size() == 2)
 
 
 ## Packet 2c: the shop as a stall. The upper shelf lays out three cards or four (the balance block

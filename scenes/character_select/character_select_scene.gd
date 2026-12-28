@@ -393,7 +393,7 @@ func _begin_run_intro(character: CharacterData) -> void:
 		ProfileManager.mark_seen(ProfileManager.CUTSCENE_INTRO)
 	else:
 		# Returning run: one liaison at random (seeded), with that liaison's gift.
-		var liaison: StringName = &"neve" if RngManager.event_rng.randi() % 2 == 0 else &"bram"
+		var liaison := RoomRules.send_off_liaison()
 		RunManager.apply_liaison_gift(liaison)
 		RunManager.pending_vn = VNPool.build_sendoff_single(character, liaison)
 	RunManager.pending_vn_queue.append(VNPool.build_camelot_entry())

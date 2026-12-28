@@ -1,10 +1,11 @@
 class_name RoomRules
 ## What a room opens into, apart from how the map shows it: what a node is worth when a player steps
-## onto it, the fights it starts and what they pay, and the roll that turns a Mystery into another
-## kind. The map screen asks for each of these here and draws the answer; the same code answers a
-## harness and a check with no screen loaded. It sets the run's pending fields as the room needs them
-## and nothing else: it never touches a screen or changes scene, since the screen asks for the scene
-## itself once open() has answered.
+## onto it, the fights it starts and what they pay, the roll that turns a Mystery into another kind,
+## and the few numbers around the rooms (a rest's heal, which liaison sees a returning run off). The
+## screens ask for each of these here and draw the answer; the same code answers a harness and a
+## check with no screen loaded. It sets the run's pending fields as the room needs them and nothing
+## else: it never touches a screen or changes scene, since the screen asks for the scene itself once
+## open() has answered.
 
 ## What a room asks the screen to open. The screen picks the scene for each.
 enum Opens { NOTHING, COMBAT, EVENT, REST, SHOP }
@@ -25,6 +26,10 @@ const MYSTERY_REST_BELOW := 0.8
 # lower difficulty mult) and start Weak: a real, felt debuff behind the "weakened" badge.
 const WEAKENED_ELITE_POWER := 0.7
 const WEAKENED_ELITE_WEAK := 2
+
+## What a rest restores, as a share of max HP. The heal stops at max, so the button and the message
+## name what is missing when that is less.
+const REST_HEAL_SHARE := 0.3
 
 
 ## Opens the room on `node`, the node the player stands on: sets the run up for a fight, names the
@@ -247,3 +252,23 @@ static func _fx_self_status(effect: StatusEffectData, stacks: int) -> StatusAppl
 	e.value = stacks
 	e.apply_to_source = true
 	return e
+
+
+# ============================================================
+# AROUND THE ROOMS
+# ============================================================
+
+## What a rest's heal asks for: a share of max HP. RunManager.heal stops at max.
+static func rest_heal_ask() -> int:
+	return int(RunManager.max_hp * REST_HEAL_SHARE)
+
+
+## What a rest restores: the share of max HP, but no more than is missing, since the heal stops at max.
+## The button prints this number and the message reports it, measured after the heal.
+static func rest_heal_amount() -> int:
+	return mini(rest_heal_ask(), RunManager.max_hp - RunManager.current_hp)
+
+
+## Which liaison sees a returning run off: one coin on the event stream.
+static func send_off_liaison() -> StringName:
+	return &"neve" if RngManager.event_rng.randi() % 2 == 0 else &"bram"

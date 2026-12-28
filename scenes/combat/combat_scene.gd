@@ -3158,13 +3158,10 @@ func _on_continue_pressed() -> void:
 		SceneTransition.change_scene("res://scenes/event/event_scene.tscn")
 		return
 	if RunManager.pending_relic_reward:
-		# Check if relics are actually available before showing relic screen
-		var owned = RunManager.get_owned_relic_names()
-		var has_relics = false
-		if RunManager.pending_relic_is_boss:
-			has_relics = RelicPool.get_boss_reward_choices(RngManager.loot_rng, owned).size() > 0
-		else:
-			has_relics = RelicPool.get_reward_choices(RngManager.loot_rng, 3, owned).size() > 0
+		# Check if relics are actually available before showing relic screen. The check rolls an
+		# offer on the loot stream and throws it away, so the relic screen's own roll is the next
+		# one; that draw is spent every time a relic reward is asked about.
+		var has_relics := RewardOffers.has_relic_offer(RunManager.pending_relic_is_boss)
 		RunManager.pending_relic_reward = false
 		if has_relics:
 			SceneTransition.change_scene("res://scenes/reward/relic_reward_scene.tscn")

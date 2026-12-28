@@ -8,11 +8,7 @@ func _ready() -> void:
 	var is_boss = RunManager.pending_relic_is_boss
 	RunManager.pending_relic_is_boss = false
 
-	var owned = RunManager.get_owned_relic_names()
-	if is_boss:
-		relic_choices = RelicPool.get_boss_reward_choices(RngManager.loot_rng, owned)
-	else:
-		relic_choices = RelicPool.get_reward_choices(RngManager.loot_rng, 3, owned)
+	relic_choices = RewardOffers.relic_choices(is_boss)
 
 	_build_ui()
 
