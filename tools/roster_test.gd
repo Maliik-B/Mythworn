@@ -2992,12 +2992,20 @@ const LAYOUT_IN_SCENE := [
 	{"scene": "res://scenes/splash/splash_scene.tscn", "added": 12, "after": "Background", "before": "Center",
 		"named": ["Background", "Center", "Center/Content", "Center/Content/Title", "Center/Content/Subtitle",
 		"FadeOverlay"]},
+	{"scene": "res://scenes/settings/settings_scene.tscn", "added": 0, "after": "", "before": "",
+		"named": ["Background", "Vignette", "Center", "Center/Content", "Center/Content/Title",
+		"Center/Content/Panel", "Center/Content/Panel/Rows", "Center/Content/Panel/Rows/MusicRow/MusicSlider",
+		"Center/Content/Panel/Rows/SfxRow/SfxSlider", "Center/Content/Panel/Rows/MuteRow/MuteLabel",
+		"Center/Content/Panel/Rows/MuteRow/MuteCheck", "Center/Content/Panel/Rows/FullscreenRow/FullscreenCheck",
+		"Center/Content/Panel/Rows/ShakeRow/ShakeCheck", "Center/Content/Panel/Rows/IntroRow/IntroCheck",
+		"Center/Content/BackButton"]},
 ]
 
 
 ## For each screen on LAYOUT_IN_SCENE: the scene file, instantiated and not yet in the tree, already
 ## holds its named nodes; entering the tree adds only what the list says stays code, between the two
-## nodes it names, and replaces no named node.
+## nodes it names, and replaces no named node. The settings screen is then opened on a profile of
+## its own: it shows the profile's values and writes nothing, while a toggle writes it.
 func _test_layout_in_scene_files() -> void:
 	for entry in LAYOUT_IN_SCENE:
 		var path: String = entry["scene"]
@@ -3027,6 +3035,31 @@ func _test_layout_in_scene_files() -> void:
 			scene.get_child_count() - count_before == entry["added"] and replaced.is_empty() and placed)
 		get_tree().root.remove_child(scene)
 		scene.free()
+
+	var old_path := ProfileManager.path
+	var old_shake := ProfileManager.screen_shake
+	ProfileManager.path = PROFILE_TEST_PATH
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+	var settings: Control = load("res://scenes/settings/settings_scene.tscn").instantiate()
+	get_tree().root.add_child(settings)
+	await get_tree().process_frame
+	var written := FileAccess.file_exists(PROFILE_TEST_PATH)
+	var shows: bool = settings._music_slider.value == ProfileManager.music_volume \
+		and settings._sfx_slider.value == ProfileManager.sfx_volume \
+		and settings._mute_check.button_pressed == ProfileManager.muted \
+		and settings._fullscreen_check.button_pressed == ProfileManager.fullscreen \
+		and settings._shake_check.button_pressed == ProfileManager.screen_shake \
+		and settings._intro_check.button_pressed == ProfileManager.always_show_intro \
+		and settings._mute_label.text == PauseMenu.mute_label()
+	settings._shake_check.button_pressed = not settings._shake_check.button_pressed
+	var written_on_change := FileAccess.file_exists(PROFILE_TEST_PATH)
+	settings.queue_free()
+	await get_tree().process_frame
+	ProfileManager.set_screen_shake(old_shake)
+	ProfileManager.path = old_path
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+	_check("the settings screen opens showing the profile and writes nothing, and a toggle writes it",
+		shows and not written and written_on_change)
 
 
 func _scene_files(dir: String, found: Array[String]) -> void:
