@@ -1,13 +1,16 @@
 extends Node
 ## Run-layer balance harness: the whole-run companion to combat_harness.
 ##
-## Walks a representative Act-1 node sequence with the REAL systems: EnemyPool encounters, the
-## shared HarnessCombat policy over the real CombatEngine, CardPool reward drafting, EventPool and
-## SpecialEvents' own builders, ConsumablePool shop stock, and RunManager state (HP / gold /
-## Passion / deck / pack / companion / titles) PERSISTING across nodes exactly as in a real run.
-## Non-combat nodes are resolved by decision policies operating on the real pools, not by clicking UI.
+## Walks Act 1 with the REAL systems: the game's own map from MapGenerator (built under a pledge, as
+## the realm-entry scene applies it), a route up it drawn from a generator of the harness's own, and
+## each room opened by the rules the screens ask (RoomRules, RewardOffers): the shared HarnessCombat
+## policy over the real CombatEngine, EventPool and SpecialEvents' own builders, ConsumablePool shop
+## stock, and RunManager state (HP / gold / Passion / deck / pack / companion / titles) PERSISTING
+## across nodes exactly as in a real run. Events and shops are resolved by decision policies
+## operating on the real pools, not by clicking UI.
 ##
-## The layout carries the two seated nodes of the shipped Camelot act-1 map: the huntsman mid-act
+## `--fixed` keeps the earlier walk: a representative Act-1 sequence of 16 nodes in a fixed order.
+## It carries the two seated nodes of the shipped Camelot act-1 map: the huntsman mid-act
 ## (the Master of Game, a companion at 75 gold) and a record site late (the Scriptorium, the Tourney
 ## or the Reliquary, drawn per run), so a forgotten relic found early is woken before the boss.
 ##
@@ -28,6 +31,17 @@ extends Node
 ##   --flow             add a PASSION FLOW section to the report: the floor each pole is first reached,
 ##                      tier crossings, the time spent in each tier, and the card offers by pool and tier
 ##                      (a read of the bot, adds no draw; the runs and the rest of the report are unchanged)
+##   --pledge=neutral|court|folk   the realm-entry choice the map is built under (default neutral, no
+##                      pledge; a player always pledges, so the court and folk numbers are the ones to read)
+##   --route=random     how the route is picked up the map (the only policy; one function, pick_next)
+##   --fixed            the earlier 16-node fixed layout, with its own text (no map, no pledge, no route,
+##                      no liaison's gift)
+##
+## A run on the game's maps opens as a returning player's does: one liaison sees it off, chosen by the
+## event stream's coin, and it carries that liaison's gift.
+##
+## The route is drawn from a generator seeded by the run's seed alone, so it costs no draw from any
+## game stream and a seed walks the same route in every variant of a sweep.
 ##
 ## MODEL of a Water-committing player (the shared planning policy); sets bands; playtest finalizes.
 
@@ -63,6 +77,10 @@ var _force_relic := ""
 var _force_title: StringName = &""
 var _sweep := ""
 var _flow := false  # --flow: add the PASSION FLOW section (a read: it draws from no stream)
+var _fixed := false  # --fixed: the earlier 16-node layout and its text
+var _pledge := "neutral"  # --pledge=: neutral | court | folk
+var _route := "random"  # --route=: the route policy (random is the only one)
+var _bad_arg := false  # a value the harness does not know: say so and stop
 
 # The pools a card reward draws from, by card name, for the flow's offer counts. Filled in _ready.
 var _pool_of := {}
@@ -77,19 +95,37 @@ var _hp_lost_total := 0
 var _consumables_used := 0
 var _fights: Array = []   # per combat: {node, won, turns, lost, passion}
 var _run_log: Array = []
+var _st := {}  # the walk in hand: Passion samples, the boss arrival, the death, the rooms met
 
 
 func _ready() -> void:
 	# No sound: every play() here would be kept until the run ends (see AudioManager.enabled).
 	AudioManager.enabled = false
 	_read_args()
+	if _bad_arg:
+		get_tree().quit(1)
+		return
 	print("\n===============================================================")
-	print(" Mythworn RUN harness: %d runs, real Act-1 walk (%d nodes)" % [_runs, LAYOUT.size()])
-	print(" realm config: shipped   seeds: %d..%d%s   companion: %s%s%s" % [
-		_seed_base, _seed_base + _runs - 1,
-		"   (daily seed %d)" % _daily_seed if _daily_seed > 0 else "", _pet_mode,
-		"   relic: %s" % _force_relic if _force_relic != "" else "",
-		"   title: %s" % _force_title if _force_title != &"" else ""])
+	if _fixed:
+		print(" Mythworn RUN harness: %d runs, real Act-1 walk (%d nodes)" % [_runs, LAYOUT.size()])
+		print(" realm config: shipped   seeds: %d..%d%s   companion: %s%s%s" % [
+			_seed_base, _seed_base + _runs - 1,
+			"   (daily seed %d)" % _daily_seed if _daily_seed > 0 else "", _pet_mode,
+			"   relic: %s" % _force_relic if _force_relic != "" else "",
+			"   title: %s" % _force_title if _force_title != &"" else ""])
+		if _pledge != "neutral":
+			print(" (--pledge=%s is ignored: the fixed layout has no map and takes no pledge)" % _pledge)
+	else:
+		print(" Mythworn RUN harness: %d runs, Act 1 on the game's own maps (%d floors), a seeded %s route" % [
+			_runs, MapGenerator.FLOOR_COUNT, _route])
+		print(" realm config: pledge %s   seeds: %d..%d%s   companion: %s%s%s" % [
+			_pledge, _seed_base, _seed_base + _runs - 1,
+			"   (daily seed %d)" % _daily_seed if _daily_seed > 0 else "", _pet_mode,
+			"   relic: %s" % _force_relic if _force_relic != "" else "",
+			"   title: %s" % _force_title if _force_title != &"" else ""])
+		print(" A player always pledges at the realm's gate: the court and folk numbers are the ones to read;")
+		print(" neutral takes no pledge. Each run opens as a returning player's does, with one liaison's gift.")
+		print(" --fixed is the old walk, with neither.")
 	print("===============================================================")
 	_character = _build_emo_hybrid()
 	if _flow:
@@ -132,6 +168,18 @@ func _read_args() -> void:
 			_sweep = a.substr(8)
 		elif a == "--flow":
 			_flow = true
+		elif a == "--fixed":
+			_fixed = true
+		elif a.begins_with("--pledge="):
+			_pledge = a.substr(9)
+			if not _pledge in ["neutral", "court", "folk"]:
+				print("unknown pledge '%s' (neutral | court | folk)" % _pledge)
+				_bad_arg = true
+		elif a.begins_with("--route="):
+			_route = a.substr(8)
+			if _route != "random":
+				print("unknown route '%s' (random)" % _route)
+				_bad_arg = true
 
 
 # ============================================================
@@ -203,7 +251,10 @@ func _boss_hp(a: Dictionary) -> float:
 # ============================================================
 
 func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, title: StringName) -> void:
-	RunManager.start_run(_character, seed_val)
+	if _fixed:
+		RunManager.start_run(_character, seed_val)
+	else:
+		open_run(_character, seed_val, _pledge)
 	_hp_lost_total = 0
 	_consumables_used = 0
 	_fights = []
@@ -220,76 +271,28 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 		RunManager.award_title(title)
 		RunManager.equip_title(0, title)
 
-	var tiers_seen := {}
-	var min_p := 0
-	var max_p := 0
-	var died_floor := -1
-	var boss_start_hp := -1
-	var gold_spent := 0
 	var passion_by_node: Array[int] = []
 	var tier_by_node: Array[int] = []
-	var pet_at_boss := ""
-	var forgotten_at_boss := 0
-	var woken_at_boss := 0
+	_st = {"tiers_seen": {}, "min_p": 0, "max_p": 0, "died_floor": -1, "died_kind": "",
+		"boss_start_hp": -1, "gold_spent": 0, "passion_by_node": passion_by_node,
+		"tier_by_node": tier_by_node, "pet_at_boss": "", "forgotten_at_boss": 0,
+		"woken_at_boss": 0, "rooms": {}}
 
-	for i in LAYOUT.size():
-		var node: String = LAYOUT[i]
-		var floor_num := i + 1
-		_flow_floor = floor_num
-		match node:
-			"combat", "elite", "boss":
-				if node == "boss":
-					boss_start_hp = RunManager.current_hp
-					if _flow:
-						_flow_boss_deck = _deck_by_school()
-					pet_at_boss = String(RunManager.pet_id)
-					for rel in RunManager.relics:
-						if rel.is_dormant():
-							forgotten_at_boss += 1
-						elif rel.is_woken():
-							woken_at_boss += 1
-				var enemies := _encounter(node, floor_num)
-				var res := _run_combat(enemies, i)
-				if not res["won"]:
-					died_floor = floor_num
-				else:
-					_award_gold(node, floor_num)
-					if node == "elite" or node == "boss":
-						_award_relic(node == "boss")  # StS: a relic per elite + boss
-					if node != "boss":
-						_draft_reward()
-			"sword":
-				# Sword-in-the-Stone: the event itself, through its own builder, taking the fight
-				# (the guardian, then Excalibur and The Sword's Bearer in the follow-up beat).
-				if not _resolve_event(SpecialEvents.build(&"sword_in_stone"), i, true):
-					died_floor = floor_num
-			"rest":
-				_rest_action()
-			"shop":
-				gold_spent += _shop_action()
-			"event":
-				if not _resolve_event(EventPool.get_random_event(RngManager.event_rng), i, false):
-					died_floor = floor_num
-			"huntsman":
-				if not _resolve_event(SpecialEvents.build(&"master_of_game"), i, false):
-					died_floor = floor_num
-			"record":
-				var ids := MapGenerator.RECORD_SITE_IDS
-				var site: StringName = ids[RngManager.event_rng.randi_range(0, ids.size() - 1)]
-				if not _resolve_event(SpecialEvents.build(site), i, false):
-					died_floor = floor_num
-		_equip_best_titles()
-		_use_map_heals()
+	if _fixed:
+		_walk_layout()
+	else:
+		# The map screen's own opening: the map from the generator under the pledge, then the realm's boon.
+		walk_route(make_map(), seed_val, _visit_node)
 
-		# Sample Passion after every node.
-		var p := RunManager.passion.current_value
-		passion_by_node.append(p)
-		min_p = mini(min_p, p)
-		max_p = maxi(max_p, p)
-		tiers_seen[RunManager.get_passion_tier()] = true
-		tier_by_node.append(RunManager.get_passion_tier())
-		if died_floor >= 0 or _aborted:
-			break
+	var tiers_seen: Dictionary = _st["tiers_seen"]
+	var min_p: int = _st["min_p"]
+	var max_p: int = _st["max_p"]
+	var died_floor: int = _st["died_floor"]
+	var boss_start_hp: int = _st["boss_start_hp"]
+	var gold_spent: int = _st["gold_spent"]
+	var pet_at_boss: String = _st["pet_at_boss"]
+	var forgotten_at_boss: int = _st["forgotten_at_boss"]
+	var woken_at_boss: int = _st["woken_at_boss"]
 
 	# Fold this run into the aggregate.
 	var reached_boss := died_floor < 0
@@ -297,6 +300,9 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 	agg["wins"] += 1 if reached_boss else 0
 	if died_floor >= 0:
 		agg["deaths"].append(died_floor)
+		agg["death_kinds"].append(_st["died_kind"])
+	for kind in _st["rooms"]:
+		agg["rooms"][kind] = agg["rooms"].get(kind, 0) + _st["rooms"][kind]
 	agg["end_hp"] += RunManager.current_hp
 	agg["hp_lost"] += _hp_lost_total
 	agg["min_p"] += min_p
@@ -325,7 +331,7 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 		agg["passion_node"][i] += passion_by_node[i]
 		agg["passion_node_n"][i] += 1
 	for f in _fights:
-		var key: int = f["index"]
+		var key = f["index"]  # the layout's index, or the map's "floor kind" label
 		if not agg["fights"].has(key):
 			agg["fights"][key] = {"n": 0, "wins": 0, "turns": 0, "lost": [], "passion": 0}
 		var fs: Dictionary = agg["fights"][key]
@@ -336,9 +342,267 @@ func _walk_run(seed_val: int, agg: Dictionary, pet_mode: String, relic: String, 
 		fs["passion"] += f["passion"]
 
 
+# ============================================================
+# THE WALKS: the fixed layout, and the game's own map
+# ============================================================
+
+## The earlier walk: 16 nodes in a fixed order, each resolved by the harness's own code.
+func _walk_layout() -> void:
+	for i in LAYOUT.size():
+		var node: String = LAYOUT[i]
+		var floor_num := i + 1
+		_flow_floor = floor_num
+		match node:
+			"combat", "elite", "boss":
+				if node == "boss":
+					_note_boss_arrival()
+				var enemies := _encounter(node, floor_num)
+				var res := _run_combat(enemies, i)
+				if not res["won"]:
+					_st["died_floor"] = floor_num
+				else:
+					_award_gold(node, floor_num)
+					if node == "elite" or node == "boss":
+						_award_relic(node == "boss")  # StS: a relic per elite + boss
+					if node != "boss":
+						_draft_reward()
+			"sword":
+				# Sword-in-the-Stone: the event itself, through its own builder, taking the fight
+				# (the guardian, then Excalibur and The Sword's Bearer in the follow-up beat).
+				if not _resolve_event(SpecialEvents.build(&"sword_in_stone"), i, true):
+					_st["died_floor"] = floor_num
+			"rest":
+				_rest_action()
+			"shop":
+				_st["gold_spent"] += _shop_action()
+			"event":
+				if not _resolve_event(EventPool.get_random_event(RngManager.event_rng), i, false):
+					_st["died_floor"] = floor_num
+			"huntsman":
+				if not _resolve_event(SpecialEvents.build(&"master_of_game"), i, false):
+					_st["died_floor"] = floor_num
+			"record":
+				var ids := MapGenerator.RECORD_SITE_IDS
+				var site: StringName = ids[RngManager.event_rng.randi_range(0, ids.size() - 1)]
+				if not _resolve_event(SpecialEvents.build(site), i, false):
+					_st["died_floor"] = floor_num
+		if _after_node():
+			break
+
+
+## What the bot does after every node of either walk: wear its best titles, use a restorative if it
+## is hurt, sample Passion. Returns true when the run is over (a death, or the memory ceiling).
+func _after_node() -> bool:
+	_equip_best_titles()
+	_use_map_heals()
+
+	# Sample Passion after every node.
+	var p := RunManager.passion.current_value
+	_st["passion_by_node"].append(p)
+	_st["min_p"] = mini(_st["min_p"], p)
+	_st["max_p"] = maxi(_st["max_p"], p)
+	_st["tiers_seen"][RunManager.get_passion_tier()] = true
+	_st["tier_by_node"].append(RunManager.get_passion_tier())
+	return _st["died_floor"] >= 0 or _aborted
+
+
+## What is true as the boss fight opens: the HP, the deck's make-up, the companion and the forgotten
+## relics, read for the report.
+func _note_boss_arrival() -> void:
+	_st["boss_start_hp"] = RunManager.current_hp
+	if _flow:
+		_flow_boss_deck = _deck_by_school()
+	_st["pet_at_boss"] = String(RunManager.pet_id)
+	for rel in RunManager.relics:
+		if rel.is_dormant():
+			_st["forgotten_at_boss"] += 1
+		elif rel.is_woken():
+			_st["woken_at_boss"] += 1
+
+
+## The generated walk's step onto one node, as the map's step does it: the floor count, a queued skip
+## that passes the room over, then the room. Returns false when the run is over.
+func _visit_node(node: MapNode) -> bool:
+	var floor_num := node.floor_num + 1  # the number the map shows; its own floors start at 0
+	_flow_floor = floor_num
+	RunManager.run_stats["floors_cleared"] = RunManager.run_stats.get("floors_cleared", 0) + 1
+	if RunManager.pending_skip_node and node.node_type != MapNode.NodeType.BOSS:
+		RunManager.pending_skip_node = false
+		_count_room("skipped")
+	else:
+		RunManager.room_open = true
+		_play_room(node, floor_num)
+		RunManager.room_open = false
+	return not _after_node()
+
+
+## Opens the room through the rules the map screen asks, then plays what it opened. The scene the
+## screen would change to is the room's kind here: no screen is loaded.
+func _play_room(node: MapNode, floor_num: int) -> void:
+	match RoomRules.open(node):
+		RoomRules.Opens.COMBAT:
+			_play_fight(node, floor_num)
+		RoomRules.Opens.EVENT:
+			_play_event(floor_num)
+		RoomRules.Opens.REST:
+			_count_room("rest")
+			_rest_action()
+		RoomRules.Opens.SHOP:
+			_count_room("shop")
+			_st["gold_spent"] += _shop_action()
+		_:
+			_count_room("nothing")
+
+
+## A fight the rules set up: the enemies they left pending (taken as the combat screen takes them),
+## the fight, then what the screens after a win do.
+func _play_fight(node: MapNode, floor_num: int) -> void:
+	var kind := "combat"
+	if node.node_type == MapNode.NodeType.ELITE:
+		kind = "elite"
+	elif node.node_type == MapNode.NodeType.BOSS:
+		kind = "boss"
+	_count_room(kind)
+	if kind == "boss":
+		_note_boss_arrival()
+	var enemies: Array[EnemyData] = RunManager.pending_enemies.duplicate()
+	RunManager.pending_enemies.clear()
+	var res := _run_combat(enemies, _room_key(floor_num, kind))
+	if not res["won"]:
+		_st["died_floor"] = floor_num
+		_st["died_kind"] = kind
+		return
+	_fight_rewards()
+
+
+## What a won fight leads to, in the game's order. The fight screen asks whether a relic exists, which
+## spends a draw on the loot stream, and a relic reward comes first; then the card screen pays the
+## gold the room said and offers cards. The boss's card offer is not drawn or taken: the run ends
+## there, so the flag the boss's room set is cleared here and nothing carries on.
+func _fight_rewards() -> void:
+	if RunManager.pending_relic_reward:
+		var is_boss := RunManager.pending_relic_is_boss
+		var has_relics := RewardOffers.has_relic_offer(is_boss)
+		RunManager.pending_relic_reward = false
+		if has_relics:
+			RunManager.pending_relic_is_boss = false
+			_take_relic(RewardOffers.relic_choices(is_boss))
+	RunManager.add_gold(RunManager.pending_gold_reward)
+	RunManager.pending_gold_reward = 0
+	if RunManager.pending_act_complete:
+		RunManager.pending_act_complete = false
+		return
+	_take_card(RewardOffers.card_choices(false))
+
+
+## An event room. The rules left a special event pending for the huntsman, a record site, the plea or
+## the stone, or none for an ordinary event; the event screen's visit would clear the id as it builds
+## the page, so the walk clears it here. Ordinary events keep the harness's own draw from the pool
+## (unrecorded, no scripted beat, no quest armed), and the page is resolved by the harness's policy.
+func _play_event(floor_num: int) -> void:
+	var special := RunManager.pending_special_event
+	RunManager.pending_special_event = &""
+	var kind := "event"
+	var ev: EventData
+	if special == &"":
+		ev = EventPool.get_random_event(RngManager.event_rng)
+	else:
+		kind = _special_kind(special)
+		ev = SpecialEvents.build(special)
+	_count_room(kind)
+	if not _resolve_event(ev, _room_key(floor_num, kind), special == &"sword_in_stone"):
+		_st["died_floor"] = floor_num
+		_st["died_kind"] = kind
+
+
+## The kind of room a special event stands for in the report.
+func _special_kind(special: StringName) -> String:
+	if special == &"master_of_game":
+		return "huntsman"
+	if special == &"sword_in_stone":
+		return "sword"
+	if special == &"raider_plea":
+		return "plea"
+	if special in MapGenerator.RECORD_SITE_IDS:
+		return "record"
+	return String(special)
+
+
+func _count_room(kind: String) -> void:
+	_st["rooms"][kind] = _st["rooms"].get(kind, 0) + 1
+
+
+## The key a fight is filed under in the generated walk's per-fight table: the floor, then the kind.
+func _room_key(floor_num: int, kind: String) -> String:
+	return "%02d %s" % [floor_num, kind]
+
+
+# --- The run's opening, the map and the route (static: a check builds them with no harness) ---
+
+## A run as a returning player's opens: the start, the send-off by one liaison (a coin on the event
+## stream) with that liaison's gift, then the pledge. A first play is seen off by both and carries both
+## gifts, which this does not model.
+static func open_run(character: CharacterData, seed_val: int, pledge: String) -> void:
+	RunManager.start_run(character, seed_val)
+	RunManager.apply_liaison_gift(RoomRules.send_off_liaison())
+	RunManager.apply_realm_config(pledge_config(pledge))
+
+
+## The configuration a pledge applies, as the realm-entry scene's two choices carry them. Neutral is
+## no pledge: the run's own default.
+static func pledge_config(pledge: String) -> RealmConfig:
+	var entry := VNPool.build_camelot_entry()
+	match pledge:
+		"court":
+			return entry.choices[0].config
+		"folk":
+			return entry.choices[1].config
+	return null
+
+
+## The act's map as the map screen builds it for a run in this realm and act under the realm's
+## configuration, held on the run, with the realm's boon taken as the screen takes it on opening.
+static func make_map() -> MapData:
+	var config := RunManager.realm_config
+	var map := MapGenerator.generate(RngManager.map_rng, RunManager.current_realm_id,
+		RunManager.current_act, config.elite_frequency_mult, config.elite_weaken)
+	RunManager.current_map = map
+	RunManager.consume_map_boon()
+	return map
+
+
+## The route's own generator: seeded by the run's seed alone, so the route costs no draw from any
+## game stream and a seed walks the same route in every variant of a sweep.
+static func route_rng(run_seed: int) -> RandomNumberGenerator:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("%d|route" % run_seed)
+	return rng
+
+
+## The route policy: the next node of the map out of the ones the map offers. Random is the only one;
+## a later policy replaces this function and nothing else.
+static func pick_next(options: Array[int], rng: RandomNumberGenerator) -> int:
+	return options[rng.randi_range(0, options.size() - 1)]
+
+
+## Walks the map along the route: the map's own edges only, from the opening row to a node with no way
+## on (the boss). Each step moves the player onto the node and calls `visit` with it; `visit` answers
+## false to stop the walk.
+static func walk_route(map: MapData, run_seed: int, visit: Callable) -> void:
+	var rng := route_rng(run_seed)
+	while true:
+		var options := map.get_available_next_ids()
+		if options.is_empty():
+			return
+		var id := pick_next(options, rng)
+		map.move_to(id)
+		if not visit.call(map.get_node(id)):
+			return
+
+
 ## Drives one combat with the shared policy over the real engine. Persists the post-fight HP;
 ## Passion is mutated live on RunManager by the played cards. Returns the fight's numbers.
-func _run_combat(enemies: Array[EnemyData], node_index: int = -1) -> Dictionary:
+func _run_combat(enemies: Array[EnemyData], node_index: Variant = -1) -> Dictionary:
 	var eng := CombatEngine.new()
 	eng.instant = true
 	add_child(eng)
@@ -372,7 +636,7 @@ func _run_combat(enemies: Array[EnemyData], node_index: int = -1) -> Dictionary:
 	_consumables_used += maxi(0, pack_before - RunManager.consumables.size())
 	var res := {"won": won, "turns": turns, "lost": lost,
 		"passion": RunManager.passion.current_value, "index": node_index}
-	if node_index >= 0:
+	if typeof(node_index) == TYPE_STRING or node_index >= 0:
 		_fights.append(res)
 	return res
 
@@ -402,6 +666,11 @@ func _award_relic(is_boss: bool) -> void:
 		choices = RelicPool.get_boss_reward_choices(RngManager.loot_rng, owned)
 	else:
 		choices = RelicPool.get_reward_choices(RngManager.loot_rng, 3, owned)
+	_take_relic(choices)
+
+
+## Takes the relic the bot would from an offer: the first, unless it fights the modeled build.
+func _take_relic(choices: Array[RelicData]) -> void:
 	for c in choices:
 		if not _relic_against_commit(c):
 			RunManager.add_relic(c)
@@ -436,7 +705,11 @@ func _award_gold(node: String, floor_num: int) -> void:
 ## Draft the strongest offered card for a Water build (prefer the water pole,
 ## then rarity). A demo player almost always takes a card, so we never skip.
 func _draft_reward() -> void:
-	var choices := CardPool.get_reward_choices(RngManager.loot_rng)
+	_take_card(CardPool.get_reward_choices(RngManager.loot_rng))
+
+
+## Takes the card the bot would from an offer, noting the offer for the flow report.
+func _take_card(choices: Array[CardData]) -> void:
 	var best := _best_card(choices)
 	if _flow:
 		_note_offer(choices, best)
@@ -448,7 +721,7 @@ func _draft_reward() -> void:
 ## Rest: heal if wounded, otherwise upgrade the costliest un-upgraded card.
 func _rest_action() -> void:
 	if RunManager.current_hp < int(0.6 * RunManager.max_hp):
-		RunManager.heal(int(0.3 * RunManager.max_hp))
+		RunManager.heal(RoomRules.rest_heal_ask())
 		return
 	var best: CardData = null
 	for c in RunManager.current_deck:
@@ -459,7 +732,7 @@ func _rest_action() -> void:
 	if best != null:
 		best.upgrade_card()
 	else:
-		RunManager.heal(int(0.3 * RunManager.max_hp))
+		RunManager.heal(RoomRules.rest_heal_ask())
 
 
 ## A restorative from the pack when the player is hurt between nodes: a Cold Supper (map only)
@@ -512,7 +785,7 @@ func _shop_action() -> int:
 			break  # one relic per shop is plenty
 	for item in ConsumablePool.get_shop_stock(RngManager.loot_rng, &"camelot", 2):
 		if item.kind == ConsumableData.Kind.STANDING or item.kind == ConsumableData.Kind.QUEST:
-			continue  # the standing swings and quest items serve a pledge this walk does not play
+			continue  # the bot plays to no side's standing and no quest, so these would serve nothing
 		if RunManager.has_consumable_room() and RunManager.gold >= item.price:
 			RunManager.gold -= item.price
 			spent += item.price
@@ -551,7 +824,7 @@ func _relic_price(r: RelicData) -> int:
 ## apply it through RunManager, run the fight it starts and its follow-up beat, follow a chain.
 ## `take_fight` forces the choice that starts a fight (the Sword in the Stone). Returns false only
 ## if the player died in a fight the event started.
-func _resolve_event(ev: EventData, node_index: int, take_fight: bool, depth: int = 0) -> bool:
+func _resolve_event(ev: EventData, node_index: Variant, take_fight: bool, depth: int = 0) -> bool:
 	if ev == null or depth > 6:
 		return true
 	var best: EventData.EventChoice = null
@@ -585,7 +858,7 @@ func _resolve_event(ev: EventData, node_index: int, take_fight: bool, depth: int
 
 ## The effects of a taken choice, in EventResolver.apply_effects' order where it matters. HP is
 ## applied directly (events bypass block), clamped; gold, Passion, standing and the grants go
-## through the normal paths. Quest arming is not modelled (the walk has no map to place a payoff).
+## through the normal paths. Quest arming is not modelled in either walk.
 func _apply_choice(c: EventData.EventChoice) -> void:
 	if c.max_hp_change != 0:
 		RunManager.max_hp += c.max_hp_change
@@ -655,8 +928,7 @@ func _event_score(c: EventData.EventChoice) -> int:
 		return -999998
 	if RunManager.current_hp + c.hp_change <= 0:
 		return -999997
-	# A quest is not played here (no map to place its payoff), and a standing swing serves a
-	# pledge the walk does not take.
+	# A quest is not played in either walk, and the bot plays to no side's standing.
 	if c.arms_quest != &"":
 		return -99999
 	var hp_frac := float(RunManager.current_hp) / maxf(1.0, RunManager.max_hp)
@@ -760,7 +1032,7 @@ func _fresh_agg() -> Dictionary:
 		"boss_hp_sum": 0, "boss_hp_n": 0, "boss_passion_sum": 0,
 		"gold_earned": 0, "gold_spent": 0, "gold_end": 0, "deck_size": 0,
 		"consumables_used": 0, "pet_at_boss": {}, "forgotten_at_boss": 0, "woken_at_boss": 0,
-		"passion_node": [], "passion_node_n": [], "fights": {},
+		"passion_node": [], "passion_node_n": [], "fights": {}, "death_kinds": [], "rooms": {},
 	}
 
 
@@ -770,13 +1042,18 @@ func _report(a: Dictionary) -> void:
 		100.0 * a["wins"] / n, a["wins"], a["runs"]])
 	if a["deaths"].size() > 0:
 		var hist := {}
-		for f in a["deaths"]:
-			hist[f] = hist.get(f, 0) + 1
-		var floors: Array = hist.keys()
-		floors.sort()
+		for i in a["deaths"].size():
+			var f: int = a["deaths"][i]
+			# The fixed layout names a floor's room; a map's floor can hold any kind, so the walk names
+			# the kind each run met there.
+			var where: String = LAYOUT[f - 1] if _fixed else a["death_kinds"][i]
+			var key := "%02d %s" % [f, where]
+			hist[key] = hist.get(key, 0) + 1
+		var keys: Array = hist.keys()
+		keys.sort()
 		var parts: PackedStringArray = []
-		for f in floors:
-			parts.append("f%d (%s): %d" % [f, LAYOUT[f - 1], hist[f]])
+		for key in keys:
+			parts.append("f%d (%s): %d" % [int(key.substr(0, 2)), key.substr(3), hist[key]])
 		print("  deaths by floor: %s" % ", ".join(parts))
 
 	print("\nPER FIGHT (win rate, turns, HP lost average and p90, Passion at the end of the fight):")
@@ -789,10 +1066,16 @@ func _report(a: Dictionary) -> void:
 		var tot := 0
 		for v in lost:
 			tot += v
+		# A fixed layout's rows are its indexes; a map's are "floor kind", since a floor holds any kind.
+		var floor_num: int = k + 1 if _fixed else int(k.substr(0, 2))
+		var kind: String = LAYOUT[k] if _fixed else k.substr(3)
 		print("  f%-2d %-9s n %3d  win %5.1f%%  turns %4.1f  HP lost avg %4.1f p90 %3d  Passion %+5.1f" % [
-			k + 1, LAYOUT[k], fs["n"], 100.0 * fs["wins"] / fs["n"], float(fs["turns"]) / fs["n"],
+			floor_num, kind, fs["n"], 100.0 * fs["wins"] / fs["n"], float(fs["turns"]) / fs["n"],
 			float(tot) / maxf(1.0, lost.size()), lost[mini(lost.size() - 1, int(0.9 * lost.size()))],
 			float(fs["passion"]) / fs["n"]])
+
+	if not _fixed:
+		_report_rooms(a)
 
 	print("\nPASSION ARC (the playtest's main gripe: did it move?):")
 	print("  distinct tiers visited / run: %.1f of 5" % (float(a["tiers"]) / n))
@@ -1000,7 +1283,10 @@ func _report_flow(a: Dictionary) -> void:
 		print("  (no runs)")
 		return
 	print("  Passion is sampled once after each node, so a crossing inside a fight that comes back")
-	print("  before the fight ends is not seen. Floors are the node numbers of the layout (1..%d)." % LAYOUT.size())
+	if _fixed:
+		print("  before the fight ends is not seen. Floors are the node numbers of the layout (1..%d)." % LAYOUT.size())
+	else:
+		print("  before the fight ends is not seen. Floors are the map's floors (1..%d), one room each." % MapGenerator.FLOOR_COUNT)
 
 	print("\n  First floor at a pole tier (of all %d runs; floors among the runs that got there):" % n)
 	for pole in [PassionState.Tier.BLAZING, PassionState.Tier.HOLLOW]:
@@ -1072,7 +1358,8 @@ func _report_rarity(fl: Dictionary, n: int) -> void:
 	if rr.is_empty():
 		return
 	var mult := RunManager.realm_config.reward_rarity_mult if RunManager.realm_config else 1.0
-	print("\nRARITY: the same Water-committing bot on the fixed layout, not players. A card is offered when it")
+	print("\nRARITY: the same Water-committing bot on %s, not players. A card is offered when it" % (
+		"the fixed layout" if _fixed else "the game's own maps"))
 	print("  is shown in a card reward or the shop's three card wares, and taken when the bot picks or buys it.")
 	print("  The boss gives this walk a relic and no card. The roll is 60% common, 30% uncommon, 10% rare")
 	print("  before the realm's multiplier (%.2f here). Floors: 1-5, 6-10, 11 onward." % mult)
@@ -1144,6 +1431,25 @@ func _report_rarity(fl: Dictionary, n: int) -> void:
 			float(d[1]) / deck_n, float(d[2]) / deck_n, float(d[3]) / deck_n, float(row_total) / deck_n])
 	print("    %-22s %8.2f %7.2f %9.2f %6.2f %7.2f" % ["deck", float(tot[0]) / deck_n, float(tot[1]) / deck_n,
 		float(tot[2]) / deck_n, float(tot[3]) / deck_n, float(tot[0] + tot[1] + tot[2] + tot[3]) / deck_n])
+
+
+## The generated walk's rooms: how many of each kind a run met on average, counting every run (a run
+## that died stops where it fell). A Mystery counts as the kind it rolled; a fight an event started
+## is counted under the event, not here.
+func _report_rooms(a: Dictionary) -> void:
+	var n := maxf(1.0, a["runs"])
+	var order := ["combat", "elite", "boss", "event", "plea", "huntsman", "record", "sword", "rest",
+		"shop", "skipped", "nothing"]
+	var parts: PackedStringArray = []
+	var total := 0
+	for kind in order:
+		var count: int = a["rooms"].get(kind, 0)
+		total += count
+		if count > 0 or kind in ["combat", "elite", "boss", "event", "rest", "shop"]:
+			parts.append("%s %.2f" % [kind, count / n])
+	print("\nROOMS A RUN (the route's rooms by kind, average over all %d runs; %.2f rooms a run):" % [
+		a["runs"], total / n])
+	print("  %s" % ", ".join(parts))
 
 
 func _tier_name(v: int) -> String:

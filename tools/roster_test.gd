@@ -133,6 +133,7 @@ func _ready() -> void:
 	_test_shop_stock()
 	_test_reward_offers()
 	_test_room_numbers()
+	_test_harness_route()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -8723,6 +8724,76 @@ func _test_room_numbers() -> void:
 			RngManager.loot_rng.state, RngManager.map_rng.state]
 	_check("the liaison who sees a returning run off is one coin on the event stream, and either can come up",
 		by_coin and others_still and seen.size() == 2)
+
+
+## The run harness's walk of the game's own maps. Its route is drawn from a generator of its own, so
+## making the map and walking the route cost no draw on any game stream: the map's own stream moves
+## for the map and no stream moves for the route. The route steps only along the map's edges, from the
+## opening row to the boss, one node a floor, and the same seed walks the same route again.
+func _test_harness_route() -> void:
+	print("-- The run harness's route --")
+	var harness: GDScript = load("res://tools/run_harness.gd")
+	var reaches := true
+	var edges_only := true
+	var route_costs_nothing := true
+	var map_only_moves_its_stream := true
+	var repeats := true
+	for seed_value in range(1000, 1008):
+		for pledge in ["neutral", "court", "folk"]:
+			RunManager.start_run(CharacterPool.build_emo_hybrid(), seed_value)
+			RunManager.apply_realm_config(harness.pledge_config(pledge))
+			var before := _stream_states()
+			var map: MapData = harness.make_map()
+			var after_map := _stream_states()
+			map_only_moves_its_stream = map_only_moves_its_stream \
+				and before[0] == after_map[0] and before[1] == after_map[1] \
+				and before[3] == after_map[3] and before[4] == after_map[4] \
+				and before[2] != after_map[2]
+			var visited: Array[int] = []
+			var step := func(node: MapNode) -> bool:
+				visited.append(node.id)
+				return true
+			harness.walk_route(map, seed_value, step)
+			route_costs_nothing = route_costs_nothing and _stream_states() == after_map
+			reaches = reaches and visited.size() == map.floor_count \
+				and map.get_node(visited[visited.size() - 1]).node_type == MapNode.NodeType.BOSS \
+				and visited[0] in map.starting_node_ids
+			for i in range(1, visited.size()):
+				edges_only = edges_only and map.get_node(visited[i - 1]).next_nodes.has(visited[i]) \
+					and map.get_node(visited[i]).floor_num == i
+			var again: Array[int] = []
+			map.current_node_id = -1
+			harness.walk_route(map, seed_value, func(node: MapNode) -> bool:
+				again.append(node.id)
+				return true)
+			repeats = repeats and again == visited
+	_check("the harness's route reaches the boss on every seed under every pledge, one node a floor",
+		reaches)
+	_check("and steps only along the map's own edges", edges_only)
+	_check("and the same seed walks the same route again", repeats)
+	_check("making the map moves the map's stream and no other", map_only_moves_its_stream)
+	_check("and walking the route moves none of the five game streams", route_costs_nothing)
+	# The opening: one liaison's gift, by the coin the character select tosses, and the pledge taken.
+	var opens := true
+	var gifts := {}
+	for seed_value in range(1000, 1012):
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), seed_value)
+		var expect: String = "Neve's Kit" if RoomRules.send_off_liaison() == &"neve" else "Bram's Briefing"
+		var after_coin := _stream_states()
+		var plain := RunManager.get_owned_relic_names()
+		harness.open_run(CharacterPool.build_emo_hybrid(), seed_value, "court")
+		var owned := RunManager.get_owned_relic_names()
+		opens = opens and _stream_states() == after_coin and owned.has(expect) \
+			and owned.size() == plain.size() + 1 and RunManager.has_court_favor()
+		gifts[expect] = true
+	_check("a run opens with the one gift the character select's coin would give, and the pledge taken",
+		opens and gifts.size() == 2)
+
+
+## The state of the five game streams: enemy, event, map, loot, deck.
+func _stream_states() -> Array:
+	return [RngManager.enemy_rng.state, RngManager.event_rng.state, RngManager.map_rng.state,
+		RngManager.loot_rng.state, RngManager.deck_rng.state]
 
 
 ## Packet 2c: the shop as a stall. The upper shelf lays out three cards or four (the balance block
