@@ -20,6 +20,7 @@ const DEFINITION_FILES: Array[String] = [
 const EVENT_RESOLVER := "res://scripts/core/event_resolver.gd"
 const SPECIAL_EVENTS := "res://scripts/core/special_events.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
+const COMBAT_ENGINE := "res://scripts/core/combat_engine.gd"
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
 const MAP_SEEDS := 60
 ## What the gather must have found, so a gather that found nothing (a renamed function, a moved
@@ -62,6 +63,7 @@ const ANCHORS := {
 	"boss_arms": ["boss arms in _boss", ["caedmon"]],
 	"node_looks": ["map node looks", ["Combat"]],
 	"strings": ["authored strings", []],
+	"engine_names_found": ["content the combat engine names", ["Excalibur", "The Oath-Ring"]],
 }
 
 ## Findings the linter reports and records here. Key = "<rule>: <finding>", value = why it
@@ -72,6 +74,41 @@ const KNOWN := {
 		"authored, source not built yet",
 	"memory cards have a source and card ids resolve: memory card 'name_i_gave_myself' is granted by no event choice":
 		"authored, source not built yet",
+}
+
+## The content the combat engine names, each with what it does for it. A relic, item, power or
+## event boon whose effect does not fit the generic triggers is a field and a branch in the engine
+## (and again in the planner's copy), which is kept readable and small by making each one a choice
+## somebody wrote down here: the rule fails on a name the engine holds that is not listed, and on
+## a listed name the engine no longer holds. A name is "held" when it stands as a string literal, or
+## inside an identifier (a field, a function, an enum member), in the engine's code with its
+## comments left out. A name that is only a coincidence is listed with that said.
+## Each entry is the name as a registry holds it, then [marker, what the engine does for it]. The marker
+## is what proves the engine still holds it: the name itself when it stands as a string, or a piece of
+## the identifier that carries it.
+## What the scan cannot see, so whoever writes such a branch adds its line by hand: a card, enemy,
+## event, realm or boon named by an identifier alone; a relic, item, power, companion or title whose
+## name comes to fewer than six letters ("loaf", "writ"); and content whose field or effect type is
+## called something else (A Champion's Favour, held as `_favour_ward`). The titles the engine serves
+## through a general effect type (a mend, a flat bonus to a hit) are not content it names: The
+## Unfading is here because its field carries its name.
+const ENGINE_NAMES := {
+	"Excalibur": ["has_excalibur", "relic: in Sword mode its card joins the draw pile for the fight, and holding it arms Camelot's own scoring (has_excalibur, ExcaliburMode, build_excalibur_card)"],
+	"Blooded Edge": ["Blooded Edge", "relic: its value is added to the first hit of the fight"],
+	"Momentum": ["Momentum", "relic: each hit this turn adds its value to the next, and the ramp resets each turn"],
+	"The Thurible": ["The Thurible", "relic: swings Passion toward the pole chosen on the map at each turn start (ThuribleMode)"],
+	"The Green Girdle": ["The Green Girdle", "relic: a felled player stands again once a fight, at the HP the relic holds"],
+	"Excalibur's Scabbard": ["Excalibur's Scabbard", "relic: takes its second value off every blow an enemy lands on the player, never off a cost the player pays"],
+	"The Oath-Ring": ["The Oath-Ring", "relic: the first Block of a fight cannot be stripped"],
+	"blade_oil": ["_blade_oil_pending", "pack item: its value is added to the next hit (the string is a key of snapshot)"],
+	"champions_favour": ["_favour_ward", "pack item: arms a ward that turns the next blow (found by no scan, listed by hand)"],
+	"wandering_vigor": ["wandering_vigor", "event boon: opens the next fight with 2 Strength"],
+	"camelot": ["camelot", "realm id: Camelot's own scoring is armed only in that realm (_arm_be_the_king)"],
+	"whiplash": ["_on_passion_tier_changed_whiplash", "power: draws cards when Passion crosses a tier, on its own handler"],
+	"detachment": ["Powers.DETACHMENT", "power: cools Passion and adds Strength each turn, in _process_powers"],
+	"conviction": ["Powers.CONVICTION", "power: adds energy each turn at a committed pole, in _process_powers"],
+	"grounded": ["Powers.GROUNDED", "power: adds Block each turn while Hollow, in _process_powers"],
+	"The Unfading": ["_unfading_pending", "title: its effect type is read into a field named for it, an echo of the first card"],
 }
 
 var _findings: Array[String] = []
@@ -336,6 +373,12 @@ func _gather() -> Dictionary:
 
 	# --- authored text (em dashes) ---
 	w["strings"] = _authored_strings(events, relics, cons, pets)
+
+	# --- the content the combat engine names, read from its source with the comments left out ---
+	var engine := _strip_source(texts.get(COMBAT_ENGINE, ""))
+	w["engine_code"] = engine["code"]
+	w["engine_names_found"] = _engine_names_found(engine, _content_names(w))
+	w["engine_names_listed"] = ENGINE_NAMES.duplicate(true)
 
 	# --- what the registries themselves hold, read apart from the loops above, for the gather proof ---
 	w["registry_sizes"] = {
@@ -619,6 +662,146 @@ func _look_record(key: String, look: Dictionary) -> Dictionary:
 		"has_order": look.has("order"), "has_color": look.has("color"), "unnamed": look.get("unnamed", false)}
 
 
+## The source with its comments gone and the body of every string taken out ("code": each string
+## stands as an empty pair of quotes, so an identifier never runs into one), and the strings
+## themselves ("literals", in the order they stand). A quote is read the way the engine reads it:
+## an escaped quote or backslash does not end a string, a triple-quoted string runs to the next
+## triple, and a hash inside a string is not a comment.
+static func _strip_source(source: String) -> Dictionary:
+	var bs := String.chr(92)
+	var parts: Array = []
+	var literals: Array = []
+	var n := source.length()
+	var i := 0
+	var seg := 0
+	while i < n:
+		var ch := source[i]
+		if ch == "#":
+			parts.append(source.substr(seg, i - seg))
+			while i < n and source[i] != "\n":
+				i += 1
+			seg = i
+			continue
+		if ch == "\"" or ch == "'":
+			parts.append(source.substr(seg, i - seg))
+			var triple := source.substr(i, 3) == ch.repeat(3)
+			var width := 3 if triple else 1
+			i += width
+			var body := ""
+			while i < n:
+				var c := source[i]
+				if c == bs and i + 1 < n:
+					var nx := source[i + 1]
+					body += nx if (nx == "\"" or nx == "'" or nx == bs) else c + nx
+					i += 2
+					continue
+				if c == ch and (not triple or source.substr(i, 3) == ch.repeat(3)):
+					i += width
+					break
+				body += c
+				i += 1
+			literals.append(body)
+			parts.append("\"\"")
+			seg = i
+			continue
+		i += 1
+	parts.append(source.substr(seg))
+	return {"code": "".join(parts), "literals": literals}
+
+
+## A name as it is looked for inside an identifier: lower case, letters and digits only, with a
+## leading "The" and a possessive "'s" dropped ("The Green Girdle" is "greengirdle").
+static func _fold_name(name: String) -> String:
+	var s := name.to_lower().replace("'s", "")
+	if s.begins_with("the "):
+		s = s.substr(4)
+	return _fold_token(s)
+
+
+static func _fold_token(token: String) -> String:
+	var out := ""
+	for ch in token.to_lower():
+		if (ch >= "a" and ch <= "z") or (ch >= "0" and ch <= "9"):
+			out += ch
+	return out
+
+
+## Every name some registry holds, with the kind of thing it is: relics, titles (id and name),
+## consumables, cards, companions, enemies, realms, combat boons, events and powers.
+func _content_names(w: Dictionary) -> Dictionary:
+	var names := {}
+	var add := func(n, kind: String) -> void:
+		var s := String(n)
+		if s != "" and not names.has(s):
+			names[s] = kind
+	for r in w["relics"]:
+		add.call(r["name"], "relic")
+	for id in w["titles"]:
+		add.call(id, "title")
+	for t in TitlePool.get_all_titles():
+		add.call(t.original_name, "title")
+	for id in w["consumables"]:
+		add.call(id, "consumable")
+	for pool_name in w["card_names"]:
+		for n in w["card_names"][pool_name]:
+			add.call(n, "card")
+	add.call(CardPool.build_excalibur_card().card_name, "card")
+	for key in ["memory_ids", "memory_arms", "curse_arms", "card_build_arms"]:
+		for id in w[key]:
+			add.call(id, "card")
+	for id in w["pets"]:
+		add.call(id, "pet")
+	for n in w["enemy_names"]:
+		add.call(n, "enemy")
+	for realm in RealmRegistry.get_all_realms():
+		add.call(realm.realm_id, "realm")
+	for id in w["boons_known"]:
+		add.call(id, "combat boon")
+	for e in w["events"]:
+		add.call(e["name"], "event")
+		for c in e["choices"]:
+			add.call(c["boon"], "combat boon")
+	for id in w["special_ids"]:
+		add.call(id, "event")
+	for p in Powers.ALL:
+		add.call(String(p.id), "power")
+	return names
+
+
+## Which of those names the engine's code holds: as a string literal, and, for the kinds a
+## code path is written for, inside an identifier (`has_excalibur`, `ThuribleMode`, `_blade_oil_pending`)
+## once both are folded and the name comes to six letters or more, since a shorter one turns up inside
+## words that have nothing to do with it. Each is {"kind", "literal", "idents"}. What this misses is
+## said above ENGINE_NAMES.
+func _engine_names_found(engine: Dictionary, names: Dictionary) -> Dictionary:
+	var found := {}
+	for lit in engine["literals"]:
+		if names.has(lit):
+			found[lit] = {"kind": names[lit], "literal": true, "idents": []}
+	var forms := {}  # folded name -> the names that fold to it
+	for name in names:
+		if names[name] in ["relic", "consumable", "power", "pet", "title"]:
+			var f := _fold_name(name)
+			if f.length() >= 6:
+				if not forms.has(f):
+					forms[f] = []
+				forms[f].append(name)
+	var tokens := {}
+	for tok in _regex_all(engine["code"], "[A-Za-z_][A-Za-z0-9_]*", 0):
+		tokens[tok] = true
+	for tok in tokens:
+		var ft := _fold_token(tok)
+		for f in forms:
+			if not ft.contains(f):
+				continue
+			for name in forms[f]:
+				if not found.has(name):
+					found[name] = {"kind": names[name], "literal": false, "idents": []}
+				if not found[name]["idents"].has(tok):
+					found[name]["idents"].append(tok)
+	return found
+
+
 func _authored_strings(events: Array, relics: Array, cons: Dictionary, pets: Dictionary) -> Array:
 	var out: Array = []  # [where, text]
 	for e in events:
@@ -677,7 +860,31 @@ func _run_rules(w: Dictionary) -> Dictionary:
 	out["card names are unique across the pools that share a name space"] = _rule_card_names(w)
 	out["authored text has no em dash"] = _rule_em_dash(w)
 	out["the linter meets every enemy the pool defines and the game can field"] = _rule_enemies_met(w)
+	out["the content the combat engine names is on the list"] = _rule_engine_names(w)
 	out["the gather found the game's content"] = _rule_gather_proof(w)
+	return out
+
+
+## The combat engine and the list of the content it names (ENGINE_NAMES) agree: every name the
+## engine holds is listed, and every listed name is still held, by the marker its entry gives (the
+## name itself as a string, or a piece of an identifier).
+func _rule_engine_names(w: Dictionary) -> Array:
+	var out: Array = []
+	var found: Dictionary = w["engine_names_found"]
+	var listed: Dictionary = w["engine_names_listed"]
+	for name in found:
+		if not listed.has(name):
+			var how := "as a string" if found[name]["literal"] else "in " + ", ".join(found[name]["idents"])
+			out.append("the combat engine names the %s '%s' (%s) and the list of content it names does not hold it" % [found[name]["kind"], name, how])
+	for name in listed:
+		var marker: String = listed[name][0]
+		var held := false
+		if marker == name:
+			held = found.has(name) and found[name]["literal"]
+		else:
+			held = String(w["engine_code"]).contains(marker)
+		if not held:
+			out.append("the list says the combat engine names '%s' (by '%s') and the engine no longer holds it" % [name, marker])
 	return out
 
 
@@ -1203,6 +1410,14 @@ func _self_test(w: Dictionary) -> void:
 			x["elite_keys"].append("an_elite_with_no_arm")],
 		["the linter meets every enemy the pool defines and the game can field", func(x):
 			x["boss_keys"].append("a_boss_with_no_arm")],
+		["the content the combat engine names is on the list", func(x):
+			x["engine_names_found"]["A Relic Nobody Listed"] = {"kind": "relic", "literal": true, "idents": []}],
+		["the content the combat engine names is on the list", func(x):
+			x["engine_names_found"]["An Item Nobody Listed"] = {"kind": "consumable", "literal": false, "idents": ["_item_pending"]}],
+		["the content the combat engine names is on the list", func(x):
+			x["engine_names_listed"]["A Relic The Engine Dropped"] = ["A Relic The Engine Dropped", "relic: seeded"]],
+		["the content the combat engine names is on the list", func(x):
+			x["engine_names_listed"]["Excalibur"][0] = "has_a_sword_nobody_wrote"],
 	]
 	for case in cases:
 		var rule: String = case[0]
@@ -1219,6 +1434,7 @@ func _self_test(w: Dictionary) -> void:
 		if not ok:
 			_self_fails += 1
 	_self_test_scans()
+	_self_test_engine_scan()
 	_self_test_gather(w)
 
 
@@ -1305,6 +1521,42 @@ func _self_test_scans() -> void:
 		var cut_ok: bool = not cut.contains("alpha") and cut.contains("gamma") and cut.contains("delta")
 		print("  %s the source scans read %s: a span ends at the next function" % ["PASS" if cut_ok else "FAIL", kind])
 		if not cut_ok:
+			_self_fails += 1
+
+
+## The reading of the engine's source and the finding of content names in it, on a made-up source: a
+## name in a comment is not held, a name in a string is, a hash inside a string starts no comment, an
+## escaped quote and an escaped backslash stay inside their string, a triple-quoted string is one
+## literal, and a name inside an identifier is held with no string beside it.
+func _self_test_engine_scan() -> void:
+	var bs := String.chr(92)
+	var rows: Array[String] = [
+		"# \"Gone Relic\" in a comment",
+		"var a := get_relic(\"Momentum\")  # \"Gone Relic\" again",
+		"var b := \"keeps # and \\\" and \\\\ here\"",
+		"var c := has_wonder_blade()",
+		"var d := \"\"\"The Triple Name\"\"\"",
+		"",
+	]
+	var scanned := _strip_source("\n".join(rows))
+	var names := {"Momentum": "relic", "Gone Relic": "relic", "Wonder Blade": "relic",
+		"The Triple Name": "relic", "keeps": "relic"}
+	var found := _engine_names_found(scanned, names)
+	var keys := found.keys()
+	keys.sort()
+	var cases: Array = [
+		["the strings are read whole", scanned["literals"],
+			["Momentum", "keeps # and \" and " + bs + " here", "The Triple Name"]],
+		["a comment is left out and an identifier is kept", [scanned["code"].contains("Gone Relic"),
+			scanned["code"].contains("has_wonder_blade")], [false, true]],
+		["the names found are the ones a string or an identifier holds", keys,
+			["Momentum", "The Triple Name", "Wonder Blade"]],
+		["a name found only in an identifier says which", found["Wonder Blade"]["idents"], ["has_wonder_blade"]],
+	]
+	for c in cases:
+		var ok: bool = c[1] == c[2]
+		print("  %s the engine scan reads: %s" % ["PASS" if ok else "FAIL", c[0]])
+		if not ok:
 			_self_fails += 1
 
 
