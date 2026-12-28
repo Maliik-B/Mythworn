@@ -117,6 +117,10 @@ const SHOTS := [
 	{"id": "vn_scene_sendoff_end", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 180},
 	{"id": "vn_scene_outcome", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 120},
 	{"id": "vn_scene_fallback", "scene": "res://scenes/vn/vn_scene.tscn", "hold": 180},
+	{"id": "pause_menu_confirm", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
+	{"id": "pause_menu_unsaved", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
+	{"id": "title_earned_popup_kept", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
+	{"id": "title_earned_popup_hover", "kind": "overlay", "behind": "res://scenes/map/map_scene.tscn", "hold": 90},
 ]
 
 ## Where each group of SHOTS starts. A picture's frame slot follows from its group, size and place in
@@ -466,7 +470,7 @@ func _reset_world() -> void:
 ## Puts an autoload's layer into the picture's viewport. The pause menu and the title popup are
 ## children of the root window, which the picture does not include.
 func _raise_overlay(id: String, viewport: SubViewport) -> Node:
-	var layer: Node = TitleEarnedPopup if id == "title_earned_popup" else PauseMenu
+	var layer: Node = TitleEarnedPopup if id.begins_with("title_earned_popup") else PauseMenu
 	layer.get_parent().remove_child(layer)
 	viewport.add_child(layer)
 	for i in 3:
@@ -483,8 +487,19 @@ func _raise_overlay(id: String, viewport: SubViewport) -> Node:
 			RunSave.path = ProfileManager.path.get_base_dir() + "/no_such_folder/run.cfg"
 			PauseMenu._on_save_and_quit()
 			RunSave.path = ProfileManager.path.get_base_dir() + "/screen_proof_run.cfg"
-		"title_earned_popup":
+		"pause_menu_confirm":
+			PauseMenu._show_menu()
+			PauseMenu._show_confirm()
+		"pause_menu_unsaved":
+			# The map behind saves the run as it opens, so the run is put back to before its first save here.
+			RunManager.has_save = false
+			PauseMenu._show_menu()
+		"title_earned_popup", "title_earned_popup_kept":
 			RunManager.award_title(&"swords_bearer")
+		"title_earned_popup_hover":
+			RunManager.award_title(&"swords_bearer")
+			# The pointer over the card: the description opens and the hint changes its words.
+			TitleEarnedPopup._live_card.mouse_entered.emit()
 	return layer
 
 
@@ -582,7 +597,7 @@ func _prepare(id: String) -> void:
 		"vn_scene", "vn_scene_choice", "vn_scene_outcome":
 			RunManager.start_run(_character, RUN_SEED)
 			RunManager.pending_vn = VNPool.build_camelot_entry()
-		"map_neutral", "event_pool", "rest", "shop", "title_earned_popup":
+		"map_neutral", "event_pool", "rest", "shop", "title_earned_popup", "title_earned_popup_hover":
 			_midrun()
 			_midrun_map()
 		"map_court":
@@ -612,10 +627,21 @@ func _prepare(id: String) -> void:
 		"act_transition_final":
 			_midrun()
 			RunManager.current_act = RunManager.MAX_ACTS
-		"pause_menu_main", "pause_menu_settings", "pause_menu_save_failed":
+		"pause_menu_main", "pause_menu_settings", "pause_menu_save_failed", "pause_menu_confirm":
 			_midrun()
 			_midrun_map()
 			RunManager.has_save = true
+		"pause_menu_unsaved":
+			# Before the run's first save the menu offers no Save and Quit (`_raise_overlay` says so to the run).
+			_midrun()
+			_midrun_map()
+		"title_earned_popup_kept":
+			# Both slots worn already, so the title earned is known and not put on.
+			_midrun()
+			_midrun_map()
+			RunManager.earned_title_ids.assign([&"the_gracious", &"the_merciful"])
+			RunManager.equip_title(0, &"the_gracious")
+			RunManager.equip_title(1, &"the_merciful")
 		"game_over_short":
 			# A run lost on its first floor: every figure at its least.
 			_midrun()
