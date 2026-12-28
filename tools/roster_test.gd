@@ -132,6 +132,10 @@ func _ready() -> void:
 	_test_harness_copy_card_rules()
 	_test_harness_copy_new_rules()
 	_test_engine_snapshot()
+	_test_harness_foretells_the_opening()
+	_test_harness_foretells_the_enemy_moves()
+	_test_strip_keeps_the_first_block()
+	_test_foretelling_does_not_move_the_plan()
 	_test_planner_reads_no_private_field()
 	_test_area_passion_counts_every_enemy_struck()
 	_test_harness_policy_decides()
@@ -4954,6 +4958,349 @@ func _test_engine_snapshot() -> void:
 	RunManager.relics.assign(saved_relics)
 	RunManager.active_title_slots.assign(saved_titles)
 	RunManager.consumables.assign(saved_pack)
+
+
+## One enemy turn and the player's next turn opening after it, foretold by the planner's copy and then
+## played by the engine, as --verify does: [the fields it called a mismatch, the copy's line].
+func _foretell(policy: HarnessCombat, eng: CombatEngine) -> Array:
+	policy.verify_mismatches = {}
+	var line := policy.verify_enemy_turn_before(eng, false, 0)
+	eng.end_player_turn()
+	policy.verify_enemy_turn_after(eng, line)
+	return [policy.verify_mismatches.keys(), line]
+
+
+## A relic of the turn's start made up for a check: one effect, or two on the one trigger.
+func _turn_relic(effect: RelicData.RelicEffect, value: int,
+		effect2: RelicData.RelicEffect = RelicData.RelicEffect.NONE, value2: int = 0) -> RelicData:
+	var r := RelicData.new()
+	r.relic_name = "Made-up turn relic"
+	r.trigger = RelicData.RelicTrigger.ON_TURN_START
+	r.effect = effect
+	r.value = value
+	r.effect2 = effect2
+	r.value2 = value2
+	return r
+
+
+## An enemy whose one move plays the given effects in order.
+func _effects_enemy(enemy_name: String, hp: int, effects: Array) -> EnemyData:
+	var e := EnemyData.new()
+	e.enemy_name = enemy_name
+	e.max_health = hp
+	var m := EnemyMove.new()
+	m.move_name = "Move"
+	m.intent_type = EnemyMove.IntentType.ATTACK
+	for fx in effects:
+		m.effects.append(fx)
+	e.moves.append(m)
+	return e
+
+
+func _strike_effect(dmg: int) -> DamageEffect:
+	var d := DamageEffect.new()
+	d.value = dmg
+	return d
+
+
+## How the player's next turn opens, copy against engine, one small fight for each rule of the turn's
+## start: energy, Momentum and Block reset, Poison, each relic effect and both slots of one relic in
+## order, the Thurible either way, a title's Block, and the three powers with the tier as it stands
+## when they begin. Each case is compared field by field and its value is pinned, so a copy and an
+## engine that agree on the wrong thing still fail.
+func _test_harness_foretells_the_opening() -> void:
+	var policy := HarnessCombat.new()
+	var saved_relics := RunManager.relics.duplicate()
+	var saved_titles := RunManager.active_title_slots.duplicate()
+	var saved_passion: int = RunManager.passion.current_value
+	var saved_heal: int = RunManager.current_character.control_heal
+	var saved_mode: int = RunManager.thurible_mode
+	RunManager.relics.clear()
+	RunManager.active_title_slots.assign([&"", &""])
+	RunManager.passion.current_value = 0
+
+	# Energy, Momentum and Block fall as the turn opens.
+	RunManager.add_relic(RelicPool.get_relic_by_name("Momentum"))
+	var jab := _neutral_attack("Jab", 1, 4)
+	var wall := _block_card("Wall", 1, 7)
+	var eng := _policy_fight([jab, wall], 80, [_one_move_enemy("Dummy", 100, 0)])
+	eng.play_card(jab, eng.enemies[0].stats)
+	eng.play_card(wall, eng.player_stats)
+	var held: Array = [eng.energy, eng.player_stats.block, eng.snapshot()["momentum"]]
+	var r := _foretell(policy, eng)
+	_check("the opening: energy back to 3, Momentum and Block gone, as the engine has them (held %s, copy %d/%d/%d, engine %d/%d/%d)" % [
+			str(held), r[1]["energy"], r[1]["pblock"], r[1]["momentum"], eng.energy, eng.player_stats.block,
+			eng.snapshot()["momentum"]],
+		r[0].is_empty() and held[0] == 1 and held[1] == 7 and held[2] > 0
+		and r[1]["energy"] == 3 and r[1]["pblock"] == 0 and r[1]["momentum"] == 0
+		and eng.energy == 3 and eng.player_stats.block == 0 and eng.snapshot()["momentum"] == 0)
+	eng.free()
+	RunManager.relics.clear()
+
+	# Poison ticks as the turn opens, before the relics, and is counted down.
+	eng = _policy_fight([], 80, [_one_move_enemy("Dummy", 100, 0)])
+	eng.player_stats.apply_status(StatusEffects.POISON, 3)
+	r = _foretell(policy, eng)
+	_check("the opening: Poison 3 takes 3 HP and leaves 2 (copy %d HP, %d Poison; engine %d, %d)" % [
+			r[1]["php"], r[1]["ppoison"], eng.player_stats.current_hp,
+			eng.player_stats.get_status_stacks(StatusEffects.POISON)],
+		r[0].is_empty() and eng.player_stats.current_hp == 77
+		and eng.player_stats.get_status_stacks(StatusEffects.POISON) == 2)
+	eng.free()
+
+	# Each effect a relic of the turn's start can have, on a keeper who is hurt, with two enemies.
+	RunManager.current_character.control_heal = 2
+	for case in [
+		["Chained Folio gives 5 Block", RelicPool.get_relic_by_name("Chained Folio"), "pblock", 5],
+		["Gilt Spurs gives 1 Strength", RelicPool.get_relic_by_name("Gilt Spurs"), "pstr", 1],
+		["a relic of Poise gives 2 Poise", _turn_relic(RelicData.RelicEffect.GAIN_DEXTERITY, 2), "pdex", 2],
+		["Wellspring of Resolve gives 2 Passion", RelicPool.get_relic_by_name("Wellspring of Resolve"), "passion", 12],
+		["Leaden Vow takes 2 Passion", RelicPool.get_relic_by_name("Leaden Vow"), "passion", 8],
+		["a mend gives back 2 HP", RelicPool.get_relic_by_name("A Bare Scabbard"), "php", 52],
+		["a relic that makes every enemy Vulnerable (1 on each)", _turn_relic(RelicData.RelicEffect.APPLY_VULNERABLE_ALL, 1),
+			"foe vuln", 2],
+		["a relic that makes every enemy Weak (1 on each) mends the keeper for each (control heal 2)",
+			_turn_relic(RelicData.RelicEffect.APPLY_WEAK_ALL, 1), "php", 54],
+		["a draw is not predicted and changes nothing the copy holds", _turn_relic(RelicData.RelicEffect.DRAW_CARDS, 2),
+			"php", 50],
+	]:
+		RunManager.relics.clear()
+		RunManager.add_relic(case[1])
+		var pair := _policy_fight([], 80, [_one_move_enemy("A", 100, 0), _one_move_enemy("B", 100, 0)])
+		pair.player_stats.current_hp = 50
+		pair.player_stats.statuses.clear()  # what the first turn's start gave, so the opening is the only one counted
+		RunManager.passion.current_value = 10
+		var out := _foretell(policy, pair)
+		var line: Dictionary = out[1]
+		var copy_value: int = (line["foes"][0]["vuln"] + line["foes"][1]["vuln"]) if case[2] == "foe vuln" else line[case[2]]
+		var engine_value: int
+		match case[2]:
+			"pblock": engine_value = pair.player_stats.block
+			"pstr": engine_value = pair.player_stats.get_status_stacks(StatusEffects.STRENGTH)
+			"pdex": engine_value = pair.player_stats.get_status_stacks(StatusEffects.DEXTERITY)
+			"passion": engine_value = RunManager.passion.current_value
+			"php": engine_value = pair.player_stats.current_hp
+			_: engine_value = pair.enemies[0].stats.get_status_stacks(StatusEffects.VULNERABLE) \
+				+ pair.enemies[1].stats.get_status_stacks(StatusEffects.VULNERABLE)
+		_check("the opening, %s (copy %d, engine %d)" % [case[0], copy_value, engine_value],
+			out[0].is_empty() and copy_value == case[3] and engine_value == case[3])
+		pair.free()
+	RunManager.current_character.control_heal = saved_heal
+
+	# One relic with two effects: its Block lands before the Poise that would have enlarged it.
+	RunManager.relics.clear()
+	RunManager.add_relic(_turn_relic(RelicData.RelicEffect.GAIN_BLOCK, 4, RelicData.RelicEffect.GAIN_DEXTERITY, 1))
+	eng = _policy_fight([], 80, [_one_move_enemy("Dummy", 100, 0)])
+	r = _foretell(policy, eng)
+	_check("the opening: a relic's first slot is played before its second (4 Block, then 1 Poise; copy %d, engine %d)" % [
+			r[1]["pblock"], eng.player_stats.block],
+		r[0].is_empty() and eng.player_stats.block == 4 and r[1]["pdex"] == 1)
+	eng.free()
+
+	# The Thurible swings toward the pole chosen on the map, either way.
+	RunManager.relics.clear()
+	RunManager.add_relic(RelicPool.get_relic_by_name("The Thurible"))
+	var swing: int = RunManager.get_relic("The Thurible").value
+	for mode in [RunManager.ThuribleMode.BLAZING, RunManager.ThuribleMode.HOLLOW]:
+		RunManager.thurible_mode = mode
+		eng = _policy_fight([], 80, [_one_move_enemy("Dummy", 100, 0)])
+		RunManager.passion.current_value = 5
+		r = _foretell(policy, eng)
+		var want: int = 5 + (swing if mode == RunManager.ThuribleMode.BLAZING else -swing)
+		_check("the opening: the Thurible swings Passion %s by %d (copy %d, engine %d)" % [
+				"up" if mode == RunManager.ThuribleMode.BLAZING else "down", swing, r[1]["passion"],
+				RunManager.passion.current_value],
+			r[0].is_empty() and r[1]["passion"] == want and RunManager.passion.current_value == want and swing > 0)
+		eng.free()
+	RunManager.thurible_mode = saved_mode
+	RunManager.relics.clear()
+
+	# A title's Block.
+	RunManager.active_title_slots.assign([&"the_calculating", &""])
+	var calc: int = RunManager.get_title_passive_total(TitleData.EffectType.BLOCK_ON_TURN_START)
+	eng = _policy_fight([], 80, [_one_move_enemy("Dummy", 100, 0)])
+	r = _foretell(policy, eng)
+	_check("the opening: The Calculating gives %d Block (copy %d, engine %d)" % [
+			calc, r[1]["pblock"], eng.player_stats.block],
+		r[0].is_empty() and calc > 0 and eng.player_stats.block == calc and r[1]["pblock"] == calc)
+	eng.free()
+	RunManager.active_title_slots.assign([&"", &""])
+
+	# The three powers: Detachment cools Passion and steels, Conviction pays at a pole, Grounded at Hollow.
+	for case in [
+		["Detachment at +30 drifts 8 toward the middle and adds 2 Strength", [[Powers.DETACHMENT, 2]], 30, 22, 2, 3, 0],
+		["Detachment never crosses the middle (+5 goes to 0)", [[Powers.DETACHMENT, 1]], 5, 0, 1, 3, 0],
+		["Conviction at Blazing gives 2 more energy", [[Powers.CONVICTION, 2]], 55, 55, 0, 5, 0],
+		["Conviction short of a pole gives none", [[Powers.CONVICTION, 2]], 30, 30, 0, 3, 0],
+		["Grounded at Hollow gives 5 Block a stack", [[Powers.GROUNDED, 2]], -55, -55, 0, 3, 10],
+		["Grounded short of Hollow gives none", [[Powers.GROUNDED, 2]], -30, -30, 0, 3, 0],
+		["Detachment and Conviction from Blazing: the tier is read before the drift, so Conviction still pays",
+			[[Powers.DETACHMENT, 1], [Powers.CONVICTION, 1]], 55, 47, 1, 4, 0],
+	]:
+		RunManager.passion.current_value = case[2]
+		eng = _policy_fight([], 80, [_one_move_enemy("Dummy", 100, 0)])
+		for p in case[1]:
+			eng.player_stats.add_power(p[0], p[1])
+		r = _foretell(policy, eng)
+		var got := [RunManager.passion.current_value, eng.player_stats.get_status_stacks(StatusEffects.STRENGTH),
+			eng.energy, eng.player_stats.block]
+		_check("the opening, %s (copy %s, engine %s)" % [case[0],
+				str([r[1]["passion"], r[1]["pstr"], r[1]["energy"], r[1]["pblock"]]), str(got)],
+			r[0].is_empty() and got == [case[3], case[4], case[5], case[6]]
+			and [r[1]["passion"], r[1]["pstr"], r[1]["energy"], r[1]["pblock"]] == got)
+		eng.free()
+
+	RunManager.passion.current_value = saved_passion
+	RunManager.relics.assign(saved_relics)
+	RunManager.active_title_slots.assign(saved_titles)
+
+
+## What an enemy's move does to the keeper beyond a hit, foretold against the engine: a Passion change,
+## the pull toward the middle with the enemy's Zealotry growing it, and a strip of Block. And what the
+## price of a plan never takes: the same turn on the copy without the foretelling leaves Passion where it
+## was and the Block standing, so no plan is priced with them.
+func _test_harness_foretells_the_enemy_moves() -> void:
+	var policy := HarnessCombat.new()
+	var saved_relics := RunManager.relics.duplicate()
+	var saved_titles := RunManager.active_title_slots.duplicate()
+	var saved_passion: int = RunManager.passion.current_value
+	RunManager.relics.clear()
+	RunManager.active_title_slots.assign([&"", &""])
+
+	var pushes := PassionEffect.new()
+	pushes.value = -5
+	RunManager.passion.current_value = 20
+	var eng := _policy_fight([], 80, [_effects_enemy("Pusher", 100, [pushes])])
+	var priced := policy._line_copy(eng)
+	policy._sim_enemy_turn(eng, policy._context(eng, false, 0), priced)
+	var r := _foretell(policy, eng)
+	_check("an enemy's Passion move: foretold 20 -> 15 as the engine has it (copy %d, engine %d); the price of a plan leaves it at %d" % [
+			r[1]["passion"], RunManager.passion.current_value, priced["passion"]],
+		r[0].is_empty() and r[1]["passion"] == 15 and RunManager.passion.current_value == 15 and priced["passion"] == 20)
+	eng.free()
+
+	# The pull toward the middle: Zealotry 2 grows it by 24%, so 40 keeps (1 - 0.248) of itself, 30.
+	var zeal := StatusApplyEffect.new()
+	zeal.status_effect = StatusEffects.ZEALOTRY
+	zeal.value = 2
+	zeal.apply_to_source = true
+	var pull := PassionCenterEffect.new()
+	pull.strength = 0.2
+	RunManager.passion.current_value = 40
+	eng = _policy_fight([], 80, [_effects_enemy("Preacher", 100, [zeal, pull])])
+	priced = policy._line_copy(eng)
+	policy._sim_enemy_turn(eng, policy._context(eng, false, 0), priced)
+	r = _foretell(policy, eng)
+	var first_turn: int = RunManager.passion.current_value
+	_check("an enemy's pull with Zealotry: 40 -> 30 as the engine has it (copy %d, engine %d, Zealotry %d); the price of a plan leaves it at %d" % [
+			r[1]["passion"], first_turn, r[1]["foes"][0]["zeal"], priced["passion"]],
+		r[0].is_empty() and first_turn == 30 and r[1]["passion"] == 30 and r[1]["foes"][0]["zeal"] == 2
+		and priced["passion"] == 40)
+	r = _foretell(policy, eng)
+	_check("the pull's second turn, Zealotry 4, takes it further than the first (copy %d, engine %d, Zealotry %d)" % [
+			r[1]["passion"], RunManager.passion.current_value, r[1]["foes"][0]["zeal"]],
+		r[0].is_empty() and RunManager.passion.current_value == r[1]["passion"] and r[1]["foes"][0]["zeal"] == 4
+		and r[1]["passion"] < first_turn)
+	eng.free()
+	RunManager.passion.current_value = saved_passion
+	RunManager.relics.assign(saved_relics)
+	RunManager.active_title_slots.assign(saved_titles)
+
+
+## The first Block of a fight and a strip, against a made-up enemy whose move strips and then strikes
+## for 5: The Oath-Ring keeps all of it, Guest of the Hall at home half and abroad a quarter, neither
+## nothing, and none of it once the Block has fallen. Copy against engine, and the HP each leaves.
+func _test_strip_keeps_the_first_block() -> void:
+	var policy := HarnessCombat.new()
+	var saved_relics := RunManager.relics.duplicate()
+	var saved_titles := RunManager.active_title_slots.duplicate()
+	var saved_realm: StringName = RunManager.current_realm_id
+	RunManager.relics.clear()
+	RunManager.active_title_slots.assign([&"", &""])
+	var wall := _block_card("Wall", 1, 10)
+	for case in [
+		["The Oath-Ring keeps all 10 of the first Block, so the blow of 5 is soaked", "ring", &"camelot", 80],
+		["Guest of the Hall at home keeps half, 5, so the blow is soaked", "guest", &"yggdrasil", 80],
+		["Guest of the Hall abroad keeps a quarter, 2, so 3 of the blow lands", "guest", &"camelot", 77],
+		["with neither the strip takes all 10 and the blow lands whole", "none", &"camelot", 75],
+	]:
+		RunManager.relics.clear()
+		RunManager.active_title_slots.assign([&"", &""])
+		RunManager.current_realm_id = case[2]
+		if case[1] == "ring":
+			RunManager.add_relic(RelicPool.get_relic_by_name("The Oath-Ring"))
+		elif case[1] == "guest":
+			RunManager.active_title_slots.assign([&"guest_of_the_hall", &""])
+		var stripper := _effects_enemy("Stripper", 100, [StripBlockEffect.new(), _strike_effect(5)])
+		var eng := _policy_fight([wall.duplicate_card()], 80, [stripper])
+		eng.play_card(eng.piles.hand[0], eng.player_stats)
+		var r := _foretell(policy, eng)
+		_check("a strip then a blow: %s (copy %d HP, engine %d)" % [case[0], r[1]["php"], eng.player_stats.current_hp],
+			r[0].is_empty() and eng.player_stats.current_hp == case[3] and r[1]["php"] == case[3])
+		eng.free()
+
+	# The Block that falls is not the first again: a ring keeps the first Block through one strip, and the
+	# Block gained after the turn's reset is stripped whole.
+	RunManager.relics.clear()
+	RunManager.current_realm_id = &"camelot"
+	RunManager.add_relic(RelicPool.get_relic_by_name("The Oath-Ring"))
+	var second := _block_card("Wall", 1, 10)
+	var stripper2 := _effects_enemy("Stripper", 100, [StripBlockEffect.new(), _strike_effect(5)])
+	var eng2 := _policy_fight([wall.duplicate_card(), second], 80, [stripper2])
+	eng2.play_card(eng2.piles.hand[0], eng2.player_stats)
+	var r1 := _foretell(policy, eng2)
+	var after_first: int = eng2.player_stats.current_hp
+	var kept_after_fall: int = eng2.first_block_standing()
+	eng2.play_card(eng2.piles.hand[0] if eng2.piles.hand.size() > 0 else second, eng2.player_stats)
+	var r2 := _foretell(policy, eng2)
+	_check("after the first Block has fallen the ring keeps nothing: HP %d then %d, the first Block standing after the fall is %d (copy %d, engine %d)" % [
+			after_first, eng2.player_stats.current_hp, kept_after_fall, r2[1]["php"], eng2.player_stats.current_hp],
+		r1[0].is_empty() and r2[0].is_empty() and after_first == 80 and kept_after_fall == 0
+		and eng2.player_stats.current_hp == 75 and r2[1]["php"] == 75)
+	eng2.free()
+	RunManager.current_realm_id = saved_realm
+	RunManager.relics.assign(saved_relics)
+	RunManager.active_title_slots.assign(saved_titles)
+
+
+## What the foretelling leaves out of a plan's price. With the prediction taken before a turn, the plan
+## for one fixed hand and what each plan costs are what they were without it, and a copy of the turn that
+## is not foretold has no pull on Passion, no strip, no next turn.
+func _test_foretelling_does_not_move_the_plan() -> void:
+	var saved_relics := RunManager.relics.duplicate()
+	var saved_titles := RunManager.active_title_slots.duplicate()
+	var saved_passion: int = RunManager.passion.current_value
+	RunManager.relics.clear()
+	RunManager.active_title_slots.assign([&"", &""])
+	RunManager.passion.current_value = 0
+	RunManager.add_relic(RelicPool.get_relic_by_name("Wellspring of Resolve"))
+	var pulls := PassionCenterEffect.new()
+	pulls.strength = 0.3
+	var hand: Array = [_neutral_attack("Jab", 1, 6), _neutral_attack("Cut", 1, 9), _block_card("Wall", 1, 7)]
+	var eng := _policy_fight(hand, 80, [_effects_enemy("Preacher", 100, [pulls, _strike_effect(8)])])
+	var costs := []
+	var plans := []
+	for foretold_first in [false, true]:
+		var policy := HarnessCombat.new()
+		if foretold_first:
+			policy.verify_enemy_turn_before(eng, true, 50)
+		var ctx := policy._context(eng, true, 50)
+		var plan: Array = policy._plan_turn(eng, ctx, eng.piles.hand.duplicate())
+		var names: PackedStringArray = []
+		for c in plan:
+			names.append(c.card_name)
+		plans.append(",".join(names))
+		var best := {"nodes": 0, "any": [], "any_cost": INF, "any_won": false,
+			"pole": [], "pole_cost": INF, "pole_progress": -1}
+		policy._weigh(eng, ctx, policy._line_copy(eng), plan, best)
+		costs.append(best["any_cost"])
+	_check("the plan for one hand and its price are the same with the next turn foretold first (%s at %s, then %s at %s)" % [
+			plans[0], str(costs[0]), plans[1], str(costs[1])],
+		plans[0] == plans[1] and plans[0] != "" and costs[0] == costs[1])
+	eng.free()
+	RunManager.passion.current_value = saved_passion
+	RunManager.relics.assign(saved_relics)
+	RunManager.active_title_slots.assign(saved_titles)
 
 
 ## The fights --verify samples are the run harness's own walk, driven by a tool: one seed, player and

@@ -961,7 +961,15 @@ func _block_kept_from_strip(target: CombatantStats) -> int:
 		return 0
 	var share: int = 100 if RunManager.has_relic("The Oath-Ring") \
 		else RunManager.get_title_passive_total(TitleData.EffectType.FIRST_BLOCK_KEPT)
-	return mini(target.block, _first_block * share / 100)
+	return mini(target.block, first_block_standing() * share / 100)
+
+
+## The player's first Block of this fight as it was gained, while it still stands: 0 before any Block
+## is gained and after the Block next falls, and not gained again for the rest of the fight. Damage
+## taken does not wear it down. The strip rule reads it, and so does the planner's copy of the fight,
+## which applies the same share to it.
+func first_block_standing() -> int:
+	return _first_block
 
 
 ## A flat HP loss a combatant inflicts on itself (a DamageEffect with apply_to_source: the

@@ -37,8 +37,8 @@ var peak_static_mb := 0.0
 
 
 ## Verification mode (combat_harness --verify): before each card the copy predicts the state after
-## it, and before each enemy turn the state after that turn; both are compared with what the engine
-## then did. A mismatch is a place the model does not know the engine, counted by card and field.
+## it, and before each enemy turn both sides as they stand when the player's next turn opens; both are
+## compared with what the engine then did. A mismatch is a place the model does not know the engine, counted by card and field.
 var verify_on := false
 var verify_cards := 0
 var verify_enemy_turns := 0
@@ -52,7 +52,7 @@ var verify_where := ""
 ## never met.
 var verify_seen: Dictionary = {}
 var verify_fights := 0  # fights begun while verifying
-## Predictions not made, by the rule that skipped them: rule -> how many (see the two rules below).
+## Predictions not made, by the rule that skipped them: rule -> how many.
 var verify_skipped: Dictionary = {}
 
 
@@ -109,17 +109,43 @@ func _verify_line(label: String, pred: Dictionary, real: Dictionary, real_energy
 				_verify_note(label, "enemy " + k, p[k], r[k])
 
 
-## The state the copy expects after the coming enemy turn, taken before end_player_turn.
+## What the copy expects when the player's next turn opens, taken before end_player_turn: the enemy
+## turn, then the turn's start in the engine's own order (energy, Momentum and Block reset, Poison, the
+## relics of the turn's start, the Thurible's swing, a title's Block, the powers).
+##
+## This prediction is made by a path the search never takes: an enemy's pull on Passion, a strip of
+## Block, Zealotry's growth and the next turn's start are predicted only when ctx["foretell"] is set,
+## and no plan is priced with any of them. Pricing the Thurible, Wellspring, Leaden Vow or Detachment's
+## drift, or an enemy's pull, would move every number the harness has reported.
 func verify_enemy_turn_before(eng: CombatEngine, commit: bool, commit_target: int) -> Dictionary:
 	var line := _line_copy(eng)
-	_sim_enemy_turn(eng, _context(eng, commit, commit_target), line)
+	var ctx := _context(eng, commit, commit_target)
+	ctx["foretell"] = true
+	# The share of the first Block a strip cannot take: all of it with The Oath-Ring, else a title's.
+	ctx["first_share"] = 100 if RunManager.has_relic("The Oath-Ring") \
+		else RunManager.get_title_passive_total(TitleData.EffectType.FIRST_BLOCK_KEPT)
+	_sim_enemy_turn(eng, ctx, line)
+	_sim_next_turn_opening(ctx, line)
 	return line
 
 
-## Compares that prediction with the engine after end_player_turn. The player's Block and a
-## turn-start mend belong to the next player turn, so only HP is compared, and only when no relic
-## mends at turn start. An enemy with an unseen move (a bar just broke) is skipped by the copy's own
-## flag: its move is an average, not a prediction.
+## The keeper's fields compared after an enemy turn, as [field in a line, name in a mismatch]: every
+## one the engine's next turn start can move, and what a fight carries.
+const KEEPER_FIELDS := [["php", "player HP"], ["pblock", "player Block"], ["passion", "Passion"],
+	["energy", "energy"], ["pstr", "player Strength"], ["pweak", "player Weak"],
+	["pvuln", "player Vulnerable"], ["pint", "player Intangible"], ["pdex", "player Poise"],
+	["ppoison", "player Poison"], ["momentum", "Momentum"], ["oil", "Blade Oil"],
+	["blooded", "Blooded Edge"], ["ward", "Favour"], ["girdle", "Girdle"], ["clutch", "clutch mend"],
+	["echo", "echo"], ["powers", "powers"], ["flags", "flags"]]
+
+## The enemy fields compared after an enemy turn: all that the per-card comparison reads, and Zealotry.
+const FOE_FIELDS := ["hp", "block", "dead", "vuln", "weak", "intangible", "enraged", "strength",
+	"poison", "chilled", "stun", "dex", "phase", "zeal"]
+
+
+## Compares that prediction with the engine after end_player_turn, which has begun the next player
+## turn. An enemy with an unseen move (a bar just broke) is skipped by the copy's own flag: its move is
+## an average, not a prediction.
 func verify_enemy_turn_after(eng: CombatEngine, pred: Dictionary) -> void:
 	for f in pred["foes"]:
 		if f["unknown_intent"]:
@@ -134,21 +160,15 @@ func verify_enemy_turn_after(eng: CombatEngine, pred: Dictionary) -> void:
 		if foretold != ended:
 			_verify_note("enemy turn", "the fight's end", foretold, ended)
 		return
-	var skip_hp := false
-	for r in RunManager.relics:
-		if r.trigger == RelicData.RelicTrigger.ON_TURN_START and (r.effect == RelicData.RelicEffect.HEAL \
-				or r.effect2 == RelicData.RelicEffect.HEAL):
-			skip_hp = true
-	if skip_hp:
-		_verify_skip("player HP, with a relic that mends at the turn's start")
 	verify_enemy_turns += 1
 	var real := _line_copy(eng)
-	if not skip_hp and pred["php"] != real["php"]:
-		_verify_note("enemy turn", "player HP", pred["php"], real["php"])
+	for pair in KEEPER_FIELDS:
+		if pred[pair[0]] != real[pair[0]]:
+			_verify_note("enemy turn", pair[1], pred[pair[0]], real[pair[0]])
 	for i in pred["foes"].size():
 		var p: Dictionary = pred["foes"][i]
 		var r: Dictionary = real["foes"][i]
-		for k in ["hp", "dead", "vuln", "weak", "strength", "poison", "chilled", "stun"]:
+		for k in FOE_FIELDS:
 			if p[k] != r[k]:
 				_verify_note("enemy turn", "enemy " + k, p[k], r[k])
 
@@ -500,6 +520,7 @@ func _line_copy(eng: CombatEngine) -> Dictionary:
 			"chilled": s.get_status_stacks(StatusEffects.CHILLED),
 			"stun": s.get_status_stacks(StatusEffects.STUN),
 			"dex": s.get_status_stacks(StatusEffects.DEXTERITY),
+			"zeal": s.get_status_stacks(StatusEffects.ZEALOTRY),
 			"phase": en.phase_index, "data": en.enemy_data, "intent": en.current_intent,
 			"next": en.next_intent, "dead": s.is_dead(), "unknown_intent": false,
 		})
@@ -526,6 +547,8 @@ func _line_copy(eng: CombatEngine) -> Dictionary:
 		"oil": carried["blade_oil"], "ward": carried["favour"],
 		"girdle": carried["girdle"], "clutch": carried["clutch"],
 		"echo": carried["unfading"], "flags": eng.combat_flags.duplicate(),
+		# The first Block of the fight as it was gained, while it stands (a strip leaves a share of it).
+		"first": eng.first_block_standing(),
 	}
 
 
@@ -698,7 +721,7 @@ func _bar_down(ctx: Dictionary, line: Dictionary, f: Dictionary) -> void:
 		f["max"] = data.phase_hps[p]
 		f["block"] = 0
 		for k in ["vuln", "weak", "intangible", "enraged", "strength", "poison", "chilled",
-				"stun", "dex"]:
+				"stun", "dex", "zeal"]:
 			f[k] = 0
 		if data.phase_enter_self_strength.size() > p:
 			f["strength"] = data.phase_enter_self_strength[p]
@@ -832,6 +855,70 @@ func _sim_enemy_turn(_eng: CombatEngine, ctx: Dictionary, line: Dictionary) -> v
 		line["ppoison"] -= 1
 
 
+## The player's next turn as it opens, on the copy, in the engine's own order (start_player_turn): energy
+## to its base, Momentum to nothing, Block to nothing (the first Block falls with it), Poison's tick
+## (already taken with the enemy turn), each relic of the turn's start with both its slots, the
+## Thurible's swing, a title's Block, then the powers. The powers read the tier as it stands when they
+## begin, so Detachment's drift does not change what Conviction and Grounded see. A draw is not
+## predicted. Nothing opens after a turn that ended the fight.
+func _sim_next_turn_opening(ctx: Dictionary, line: Dictionary) -> void:
+	if line["php"] <= 0 or _all_down(line):
+		return
+	line["energy"] = CombatEngine.MAX_ENERGY
+	line["momentum"] = 0
+	line["pblock"] = 0
+	for r in RunManager.relics:
+		if r.trigger != RelicData.RelicTrigger.ON_TURN_START:
+			continue
+		for slot in [[r.effect, r.value], [r.effect2, r.value2]]:
+			_sim_relic_slot(ctx, line, slot[0], slot[1])
+	var thurible := RunManager.get_relic("The Thurible")
+	if thurible != null and thurible.value > 0:
+		var dir := 1 if RunManager.thurible_mode == RunManager.ThuribleMode.BLAZING else -1
+		_move_passion(ctx, line, int(dir * thurible.value * ctx["volatility"]))
+	var title_block := RunManager.get_title_passive_total(TitleData.EffectType.BLOCK_ON_TURN_START)
+	if title_block > 0:
+		line["pblock"] += title_block + line["pdex"]
+	var tier: int = RunManager.get_passion_tier_for_value(line["passion"])
+	var extreme := tier == PassionState.Tier.BLAZING or tier == PassionState.Tier.HOLLOW
+	for id in line["powers"]:
+		var stacks: int = line["powers"][id]
+		if stacks <= 0:
+			continue
+		if id == Powers.DETACHMENT.id:
+			var cur: int = line["passion"]
+			var drift := mini(int(Powers.DETACHMENT_DRIFT * ctx["volatility"]), absi(cur))
+			_move_passion(ctx, line, -signi(cur) * drift)
+			line["pstr"] += Powers.DETACHMENT_STRENGTH * stacks
+		elif id == Powers.CONVICTION.id:
+			if extreme:
+				line["energy"] += Powers.CONVICTION_ENERGY * stacks
+		elif id == Powers.GROUNDED.id:
+			if tier == PassionState.Tier.HOLLOW:
+				line["pblock"] += Powers.GROUNDED_BLOCK * stacks + line["pdex"]
+
+
+## One slot of a relic that fires at the turn's start, on the copy.
+func _sim_relic_slot(ctx: Dictionary, line: Dictionary, effect: RelicData.RelicEffect, value: int) -> void:
+	match effect:
+		RelicData.RelicEffect.GAIN_BLOCK:
+			line["pblock"] += value + line["pdex"]
+		RelicData.RelicEffect.GAIN_STRENGTH:
+			line["pstr"] += value
+		RelicData.RelicEffect.GAIN_DEXTERITY:
+			line["pdex"] += value
+		RelicData.RelicEffect.APPLY_VULNERABLE_ALL, RelicData.RelicEffect.APPLY_WEAK_ALL:
+			var status: StatusEffectData = StatusEffects.VULNERABLE \
+				if effect == RelicData.RelicEffect.APPLY_VULNERABLE_ALL else StatusEffects.WEAK
+			for i in line["foes"].size():
+				if not line["foes"][i]["dead"]:
+					_apply_status(ctx, line, i, status, value)
+		RelicData.RelicEffect.GAIN_PASSION:
+			_move_passion(ctx, line, int(value * ctx["volatility"]))
+		RelicData.RelicEffect.HEAL:
+			line["php"] = mini(line["pmax"], line["php"] + value)
+
+
 func _enemy_effect(ctx: Dictionary, line: Dictionary, f: Dictionary, e) -> void:
 	if e is DamageEffect:
 		# A blow that costs its user (the Beast at the Stone's Breaking Blow): a flat loss off
@@ -860,11 +947,27 @@ func _enemy_effect(ctx: Dictionary, line: Dictionary, f: Dictionary, e) -> void:
 				f["stun"] = maxi(f["stun"], e.value)
 			elif key != "":
 				f[key] += e.value
+			elif ctx.get("foretell", false) and e.status_effect == StatusEffects.ZEALOTRY:
+				f["zeal"] += e.value
 		else:
 			_apply_status(ctx, line, -1, e.status_effect, e.value)
 	elif e is HealEffect:
 		if e.apply_to_source:
 			f["hp"] = mini(f["max"], f["hp"] + maxi(0, e.value))
+	elif not ctx.get("foretell", false):
+		return  # what follows is predicted for the verification only, never priced into a plan
+	elif e is PassionEffect:
+		_move_passion(ctx, line, int(e.value * ctx["volatility"]))
+	elif e is PassionCenterEffect:
+		# The pull toward the middle, grown by the enemy's Zealotry and capped, as the effect applies it.
+		var pull: float = e.strength
+		if f["zeal"] > 0:
+			pull *= 1.0 + f["zeal"] * PassionCenterEffect.ZEAL_SCALE
+		var eff := clampf(minf(pull, PassionCenterEffect.MAX_PULL) * ctx["volatility"], 0.0, 1.0)
+		_move_passion(ctx, line, int(round(line["passion"] * (1.0 - eff))) - line["passion"])
+	elif e is StripBlockEffect:
+		# Every point of Block but what the first Block's share keeps, as CombatEngine.strip_block leaves it.
+		line["pblock"] = mini(line["pblock"], line["first"] * ctx["first_share"] / 100)
 
 
 ## One enemy hit on the player, in deal_damage's order: Strength, Weak, the player's Vulnerable,
