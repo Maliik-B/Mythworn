@@ -7,7 +7,7 @@
 
 Camelot has no king, and the devices are fading from its shields. You play a keeper, sent in to preserve what is left. The cards you play move your Passion toward one of the keeper's two selves, and the self you lean into decides which cards hit harder and which you are offered next.
 
-Mythworn is made by me, Maliik Bryan, at [Oddseed Games](https://oddseedgames.com), a one-person studio, in Godot 4.4 and GDScript. The design is mine, and so is the code, which I build with AI coding tools and check with the tools described under [Engineering](#engineering). Some of the game's text began as AI drafts that I rewrote or approved line by line, and the art and the sound effects are made by people. There is no download yet. For now it can only be run from its code, in the Godot editor, as [Run it](#run-it) describes.
+Mythworn is made by me, Maliik Bryan, at [Oddseed Games](https://oddseedgames.com), a one-person studio, in Godot 4.4 and GDScript. The design is mine, and so is the code, which I build with AI coding tools and check with the tools described under [Engineering](#engineering). Some of the game's text began as AI drafts that I rewrote or approved line by line, and the art, the sound effects and the music are made by people. There is no download yet. For now it can only be run from its code, in the Godot editor, as [Run it](#run-it) describes.
 
 Follow the game at [mythworn.com](https://mythworn.com) or on [Discord](https://discord.gg/cyk9Q74pYn). How it is built: [the architecture notes](docs/ARCHITECTURE.md).
 
@@ -89,7 +89,7 @@ There is no equipment. A keeper wears up to two titles, and each is earned by so
 
 The game is in development. This repository holds the demo slice: one act of Camelot and one keeper, playable from the title screen to Sir Caedmon. It has about 60 cards, more than 40 relics, 20 enemies, 11 titles, 11 consumables, three companions, and 11 written events beside the questline and set-piece scenes.
 
-The numbers have not had their balance pass. The sprites and the sound are stand-ins: CC0 art put through the bake tools in `tools/`, and synthesised placeholder audio.
+The numbers have not had their balance pass. The sprites are stand-ins: CC0 art put through the bake tools in `tools/`. The sound effects and the music are by the people named in [audio/CREDITS.md](audio/CREDITS.md), under CC0 or Creative Commons Attribution licences.
 
 ![Sir Caedmon's first health bar breaks: he falls, begs, and gets up again](screenshots/caedmon_break.gif)\
 *Break Sir Caedmon's first bar and he begs. Then he gets up anyway.*
@@ -114,4 +114,4 @@ godot --headless --path . res://tools/combat_harness.tscn -- --verify
 
 ## Licence
 
-All rights reserved. The repository is public so that the code can be read; see [LICENSE](LICENSE). Third-party art and fonts keep their own licences, which are listed in [assets/sprites/CREDITS.md](assets/sprites/CREDITS.md).
+All rights reserved. The repository is public so that the code can be read; see [LICENSE](LICENSE). Third-party art, fonts, sound and music keep their own licences, which are listed in [assets/sprites/CREDITS.md](assets/sprites/CREDITS.md) and [audio/CREDITS.md](audio/CREDITS.md).
