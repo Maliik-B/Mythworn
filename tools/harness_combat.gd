@@ -43,17 +43,53 @@ var verify_on := false
 var verify_cards := 0
 var verify_enemy_turns := 0
 var verify_mismatches: Dictionary = {}  # "card: field" -> [count, example]
+## Where the fight now playing comes from, when a tool knows (a sampled run's player, pledge, seed
+## and room); a mismatch's first example carries it, so the smallest fight that shows it can be rebuilt.
+var verify_where := ""
+## What the checked fights held and played, by kind: "card:", "relic:", "title:", "item:", "pet:" and
+## "enemy:" for what a fight began with, "played:" for a card or a companion's card whose play was
+## compared. An upgraded card counts as the card it is an upgrade of. Kept so a net can say what it
+## never met.
+var verify_seen: Dictionary = {}
+var verify_fights := 0  # fights begun while verifying
+## Predictions not made, by the rule that skipped them: rule -> how many (see the two rules below).
+var verify_skipped: Dictionary = {}
+
+
+func _verify_skip(rule: String) -> void:
+	verify_skipped[rule] = verify_skipped.get(rule, 0) + 1
 
 
 func _verify_note(label: String, field: String, predicted, real) -> void:
 	var key := "%s: %s" % [label, field]
 	if not verify_mismatches.has(key):
-		verify_mismatches[key] = [0, "predicted %s, engine %s" % [str(predicted), str(real)]]
+		verify_mismatches[key] = [0, "predicted %s, engine %s%s" % [str(predicted), str(real),
+			"   (%s)" % verify_where if verify_where != "" else ""]]
 	verify_mismatches[key][0] += 1
+
+
+## What a fight began with, noted into verify_seen when the fight's first turn is played.
+func _verify_note_fight(eng: CombatEngine) -> void:
+	verify_fights += 1
+	for pile in [eng.piles.hand, eng.piles.draw_pile, eng.piles.discard_pile]:
+		for c in pile:
+			verify_seen["card:" + c.card_name.trim_suffix("+")] = true
+	for en in eng.enemies:
+		verify_seen["enemy:" + en.enemy_data.enemy_name] = true
+	for r in RunManager.relics:
+		verify_seen["relic:" + r.relic_name] = true
+	for t in RunManager.active_title_slots:
+		if t != &"":
+			verify_seen["title:" + String(t)] = true
+	for item in RunManager.consumables:
+		verify_seen["item:" + String(item.id)] = true
+	if RunManager.pet_id != &"":
+		verify_seen["pet:" + String(RunManager.pet_id)] = true
 
 
 func _verify_line(label: String, pred: Dictionary, real: Dictionary, real_energy: int) -> void:
 	verify_cards += 1
+	verify_seen["played:" + label.trim_suffix("+")] = true
 	for k in ["php", "pblock", "pstr", "pweak", "pvuln", "pdex", "passion", "oil", "blooded",
 			"momentum", "ward", "girdle", "clutch", "echo"]:
 		if pred[k] != real[k]:
@@ -85,16 +121,26 @@ func verify_enemy_turn_before(eng: CombatEngine, commit: bool, commit_target: in
 ## mends at turn start. An enemy with an unseen move (a bar just broke) is skipped by the copy's own
 ## flag: its move is an average, not a prediction.
 func verify_enemy_turn_after(eng: CombatEngine, pred: Dictionary) -> void:
+	for f in pred["foes"]:
+		if f["unknown_intent"]:
+			_verify_skip("an enemy with an unseen move (a lifebar just broke)")
+			return
+	# A turn that ended the fight has no next turn to compare, but it has an outcome: the copy must
+	# have the player down in a loss, and up with every enemy down in a win.
 	if eng.phase == CombatEngine.Phase.BATTLE_WON or eng.phase == CombatEngine.Phase.BATTLE_LOST:
+		verify_enemy_turns += 1
+		var foretold := "lost" if pred["php"] <= 0 else ("won" if _all_down(pred) else "still fighting")
+		var ended := "lost" if eng.phase == CombatEngine.Phase.BATTLE_LOST else "won"
+		if foretold != ended:
+			_verify_note("enemy turn", "the fight's end", foretold, ended)
 		return
 	var skip_hp := false
 	for r in RunManager.relics:
 		if r.trigger == RelicData.RelicTrigger.ON_TURN_START and (r.effect == RelicData.RelicEffect.HEAL \
 				or r.effect2 == RelicData.RelicEffect.HEAL):
 			skip_hp = true
-	for f in pred["foes"]:
-		if f["unknown_intent"]:
-			return
+	if skip_hp:
+		_verify_skip("player HP, with a relic that mends at the turn's start")
 	verify_enemy_turns += 1
 	var real := _line_copy(eng)
 	if not skip_hp and pred["php"] != real["php"]:
@@ -158,6 +204,8 @@ func play_turn(eng: CombatEngine, commit: bool, commit_target: int) -> void:
 		_dealt = 0.0
 		_turns_seen = 0
 		_move_info = {}
+		if verify_on:
+			_verify_note_fight(eng)
 	use_consumables(eng, commit, commit_target)
 	var before := _pool_total(_line_copy(eng))
 	var guard := 0

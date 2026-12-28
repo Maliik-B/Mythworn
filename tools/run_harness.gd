@@ -65,6 +65,18 @@ var _cbt := HarnessCombat.new()
 var _character: CharacterData
 var _aborted := false  # set when a combat passes the memory ceiling
 
+## A tool that walks runs itself (combat_harness --verify) hands over its planner and sets this before
+## the harness enters the tree: _ready then reads no argument, prints nothing and quits nothing, and the
+## tool calls walk_sampled for each run it wants. The planner is the tool's own, so the fights it checks
+## are counted where the tool reads them.
+var driven := false
+
+## Whose choices a driven walk makes: "water" (the harness's own player, committed to Water at +50),
+## "physical" (committed to Physical at -50, drafting that school) or "random" (committed to nothing,
+## taking offers and relics at random from a generator of the walk's own). Only a driven walk changes it.
+var _player := "water"
+var _sampler_rng: RandomNumberGenerator = null  # the "random" player's choices; no game stream
+
 var _runs := 100
 var _seed_base := 0
 var _daily_seed := 0
@@ -97,6 +109,9 @@ var _st := {}  # the walk in hand: Passion samples, the boss arrival, the death,
 func _ready() -> void:
 	# No sound: every play() here would be kept until the run ends (see AudioManager.enabled).
 	AudioManager.enabled = false
+	if driven:
+		_character = _build_emo_hybrid()
+		return
 	_read_args()
 	if _bad_arg:
 		get_tree().quit(1)
@@ -171,6 +186,39 @@ func _read_args() -> void:
 			if _route != "random":
 				print("unknown route '%s' (random)" % _route)
 				_bad_arg = true
+
+
+# ============================================================
+# DRIVEN BY ANOTHER TOOL
+# ============================================================
+
+## Hands the harness the planner a driving tool reads its counts from, and marks it driven. Called
+## before the harness enters the tree, since _ready is what a driven harness skips.
+func drive_with(planner: HarnessCombat) -> void:
+	_cbt = planner
+	driven = true
+
+
+## One run for a tool that drives the walk: the walk a batch takes, under this pledge, played by this
+## player ("water", "physical" or "random"), each fight checked by the planner it was handed. Returns
+## false once a combat has passed the memory ceiling.
+func walk_sampled(seed_val: int, pledge: String, player: String) -> bool:
+	_pledge = pledge
+	_player = player
+	_sampler_rng = RandomNumberGenerator.new()
+	_sampler_rng.seed = hash("%d|sampler" % seed_val)
+	_walk_run(seed_val, _fresh_agg(), "auto", "", &"")
+	return not _aborted
+
+
+## The Passion the player holds toward: Water's +50, Physical's -50, nothing for the random player.
+func _target() -> int:
+	match _player:
+		"physical":
+			return -COMMIT_TARGET
+		"random":
+			return 0
+	return COMMIT_TARGET
 
 
 # ============================================================
@@ -558,6 +606,9 @@ func _run_combat(enemies: Array[EnemyData], node_index: Variant = -1) -> Diction
 	eng.instant = true
 	add_child(eng)
 	var hp_before := RunManager.current_hp
+	if _cbt.verify_on:
+		_cbt.verify_where = "%s player, %s pledge, run seed %d, %s" % [_player, _pledge,
+			RngManager.run_seed, str(node_index)]
 	var pack_before := RunManager.consumables.size()
 	# The run's own cards, as the fight screen hands them over, not copies: The Name I Gave Myself
 	# draws one fewer each time it is played, and it forgets on the deck's own card.
@@ -568,10 +619,15 @@ func _run_combat(enemies: Array[EnemyData], node_index: Variant = -1) -> Diction
 		guard += 1
 		if guard > 400:
 			break
-		_cbt.play_turn(eng, true, COMMIT_TARGET)  # commit=true: a Water-pole player
+		_cbt.play_turn(eng, _player != "random", _target())  # a pole player; the random one commits to nothing
 		if eng.phase != CombatEngine.Phase.PLAYER_TURN:
 			break
+		var predicted := {}
+		if _cbt.verify_on:
+			predicted = _cbt.verify_enemy_turn_before(eng, _player != "random", _target())
 		eng.end_player_turn()
+		if _cbt.verify_on:
+			_cbt.verify_enemy_turn_after(eng, predicted)
 
 	var won := eng.phase == CombatEngine.Phase.BATTLE_WON
 	if not won:  # a win has already carried its HP and combat-end relics into the run
@@ -593,6 +649,9 @@ func _run_combat(enemies: Array[EnemyData], node_index: Variant = -1) -> Diction
 
 ## Takes the relic the bot would from an offer: the first, unless it fights the modeled build.
 func _take_relic(choices: Array[RelicData]) -> void:
+	if _player == "random" and not choices.is_empty():
+		RunManager.add_relic(choices[_sampler_rng.randi_range(0, choices.size() - 1)])
+		return
 	for c in choices:
 		if not _relic_against_commit(c):
 			RunManager.add_relic(c)
@@ -605,9 +664,11 @@ func _take_relic(choices: Array[RelicData]) -> void:
 ## ON_TURN_START −Passion relic like Leaden Vow). A real Water player would never draft
 ## it, so the model shouldn't either; otherwise the swing gear pollutes the passion arc.
 func _relic_against_commit(r: RelicData) -> bool:
+	if _player == "random":
+		return false  # it commits to no pole, so no relic works against one
 	return r.trigger == RelicData.RelicTrigger.ON_TURN_START \
 		and r.effect == RelicData.RelicEffect.GAIN_PASSION \
-		and signi(r.value) != signi(COMMIT_TARGET)
+		and signi(r.value) != signi(_target())
 
 
 # ============================================================
@@ -714,7 +775,10 @@ func _shop_action() -> int:
 			RunManager.add_consumable(item)
 			_st["bought"]["provisions"] += 1
 	var wares := stock.cards.duplicate()
-	wares.sort_custom(func(a, b): return _card_score(a) > _card_score(b))
+	if _player == "random":
+		RngManager.shuffle(wares, _sampler_rng)
+	else:
+		wares.sort_custom(func(a, b): return _card_score(a) > _card_score(b))
 	var bought := 0
 	var taken: Array[CardData] = []
 	for ware in wares:
@@ -846,7 +910,7 @@ func _event_score(c: EventData.EventChoice) -> int:
 		s += int(c.gamble_chance * c.gamble_win_gold + (1.0 - c.gamble_chance) * c.gamble_lose_gold)
 	s += c.max_hp_change * 3
 	s += c.hp_change                 # negative HP hurts
-	s += c.passion_change            # a Water build likes + Passion
+	s += c.passion_change * signi(_target())  # a Water build likes + Passion, a Physical one - Passion
 	# Grants. A title is worth a slot; a relic a good share of a shop's price; an animal what it
 	# brings if the player has none (and nothing to swap it for if they do); waking is the whole
 	# point of carrying a forgotten relic; a fight is a cost unless the player is healthy; a quest
@@ -886,6 +950,8 @@ func _event_score(c: EventData.EventChoice) -> int:
 # ============================================================
 
 func _best_card(choices: Array[CardData]) -> CardData:
+	if _player == "random" and not choices.is_empty():
+		return choices[_sampler_rng.randi_range(0, choices.size() - 1)]
 	var best: CardData = null
 	for c in choices:
 		if best == null or _card_score(c) > _card_score(best):
@@ -895,9 +961,10 @@ func _best_card(choices: Array[CardData]) -> CardData:
 
 func _card_score(c: CardData) -> int:
 	var s := int(c.rarity) * 10
-	if c.personality == CardData.PersonalityType.PRIMARY:
-		s += 100    # commit to Water
-	elif c.personality == CardData.PersonalityType.SECONDARY:
+	var own := CardData.PersonalityType.PRIMARY if _target() >= 0 else CardData.PersonalityType.SECONDARY
+	if c.personality == own:
+		s += 100    # commit to the pole: Water, or Physical for the driven Physical player
+	elif c.personality == CardData.PersonalityType.PRIMARY or c.personality == CardData.PersonalityType.SECONDARY:
 		s -= 40     # off-pole
 	elif _grants_block(c):
 		s += 55     # glass Water still values a little neutral defense to survive

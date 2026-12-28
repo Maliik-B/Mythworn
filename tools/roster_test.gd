@@ -161,6 +161,8 @@ func _ready() -> void:
 	_test_relic_reward_fills_its_file()
 	_test_crown_fills_its_file()
 	_test_layout_pack_compare()
+	_test_sampled_walk_repeats()
+	_test_verify_reads_the_end()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
@@ -4458,6 +4460,78 @@ func _test_engine_snapshot() -> void:
 	RunManager.relics.assign(saved_relics)
 	RunManager.active_title_slots.assign(saved_titles)
 	RunManager.consumables.assign(saved_pack)
+
+
+## The fights --verify samples are the run harness's own walk, driven by a tool: one seed, player and
+## pledge walk the same run twice, with the same fights met and the same cards and enemy turns
+## compared; checking changes nothing about the run; and the three players walk three different runs.
+func _test_sampled_walk_repeats() -> void:
+	var first := _sampled_walk(1004, "court", "physical", true)
+	var again := _sampled_walk(1004, "court", "physical", true)
+	_check("a sampled run on one seed meets the same fights and compares the same cards and turns twice (%s)" % str(first["compared"]),
+		first == again and first["compared"][0] > 3 and first["compared"][1] > 20)
+	var unchecked := _sampled_walk(1004, "court", "physical", false)
+	_check("checking a run's fights changes nothing about the run (%s)" % str(first["end"]), first["end"] == unchecked["end"])
+	var water := _sampled_walk(1004, "court", "water", true)
+	var rand := _sampled_walk(1004, "court", "random", true)
+	_check("the three players walk three different runs from one seed",
+		first["end"] != water["end"] and first["end"] != rand["end"] and water["end"] != rand["end"])
+
+
+## An enemy turn that ends the fight is compared by its outcome: a copy that has the player standing
+## when the engine has them down, or an enemy standing when the engine has it down, is a mismatch, and
+## one that agrees is not. An upgraded card counts as met under the name of the card it upgrades.
+func _test_verify_reads_the_end() -> void:
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 5158)
+	var deck: Array[CardData] = CharacterPool.emo_starting_deck()
+	deck[0].upgrade_card()
+	var eng := CombatEngine.new()
+	eng.instant = true
+	add_child(eng)
+	var foes: Array[EnemyData] = [EnemyPool.corrupted_knight()]
+	eng.start_combat(deck, 80, 80, foes)
+	var planner := HarnessCombat.new()
+	planner._verify_note_fight(eng)
+	_check("an upgraded card a fight held is met under its own card's name",
+		deck[0].card_name.ends_with("+") and planner.verify_seen.has("card:" + deck[0].card_name.trim_suffix("+"))
+		and not planner.verify_seen.has("card:" + deck[0].card_name))
+	var standing := planner._line_copy(eng)
+	var fallen := planner._copy_line(standing)
+	fallen["php"] = 0
+	var won := planner._copy_line(standing)
+	for f in won["foes"]:
+		f["dead"] = true
+	var phase_before := eng.phase
+	var found: Array[int] = []
+	for case in [[fallen, CombatEngine.Phase.BATTLE_LOST], [won, CombatEngine.Phase.BATTLE_WON],
+			[standing, CombatEngine.Phase.BATTLE_LOST], [won, CombatEngine.Phase.BATTLE_LOST],
+			[standing, CombatEngine.Phase.BATTLE_WON]]:
+		planner.verify_mismatches = {}
+		eng.phase = case[1]
+		planner.verify_enemy_turn_after(eng, case[0])
+		found.append(planner.verify_mismatches.size())
+	eng.phase = phase_before
+	_check("an enemy turn that ends the fight is compared by who it left standing (%s)" % str(found),
+		found == [0, 0, 1, 1, 1] and planner.verify_enemy_turns == 5)
+	eng.free()
+
+
+## One run of the sampled walk: what its planner compared and where the run stood at its end.
+func _sampled_walk(seed_val: int, pledge: String, player: String, verify: bool) -> Dictionary:
+	var planner := HarnessCombat.new()
+	planner.verify_on = verify
+	var walker = load("res://tools/run_harness.gd").new()
+	walker.drive_with(planner)
+	add_child(walker)
+	walker.walk_sampled(seed_val, pledge, player)
+	var deck: Array[String] = []
+	for c in RunManager.current_deck:
+		deck.append(c.card_name)
+	var out := {"compared": [planner.verify_fights, planner.verify_cards, planner.verify_enemy_turns,
+			planner.verify_mismatches.size()],
+		"end": [RunManager.current_hp, RunManager.gold, deck]}
+	walker.free()
+	return out
 
 
 ## The planner reads the engine through its public functions and fields. A scan of tools/harness_combat:

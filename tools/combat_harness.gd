@@ -23,6 +23,15 @@ const TRAJ_TURNS := 8        # the Passion trajectory is sampled after each of t
 ## Court's design card lands; every report is tagged with it so a second value slots in beside.
 const CONFIG := "shipped"
 
+## The sampled set of --verify: whole runs on seeds SAMPLE_SEED_BASE.., the player and the pledge each
+## going round by turns (water, physical, random; neutral, court, folk), so nine runs hold every pair.
+const SAMPLE_RUNS := 150
+const SAMPLE_SEED_BASE := 1000
+const SAMPLE_PLAYERS := ["water", "physical", "random"]
+const SAMPLE_PLEDGES := ["neutral", "court", "folk"]
+## The content linter's static event-fight map, for the enemies a registry check lists.
+const ContentLinter := preload("res://tools/content_linter.gd")
+
 ## Mismatches --verify reports and records here, in the content linter's shape. Key = "<card>:
 ## <field>" as printed, value = why it stands. They print and do not fail the run; a new one fails
 ## it, and so does one that stops occurring, so the list cannot rot.
@@ -37,6 +46,8 @@ var _trials := TRIALS
 var _only: PackedStringArray = []
 var _daily_seed := 0
 var _verify := false  # --verify: check the planner's copy against the engine instead of reporting
+var _verify_part := ""  # --verify=fixed or --verify=sampled plays one set of fights alone
+var _sample_runs := SAMPLE_RUNS  # --sample-runs=N: more or fewer sampled runs than the checked-in list holds
 
 var _character: CharacterData
 var _cbt := HarnessCombat.new()  # shared planning-player combat policy
@@ -89,12 +100,91 @@ func _ready() -> void:
 	get_tree().quit()
 
 
-## --verify: plays the loadout x fight matrix with the planner's copy checked against the engine
-## before every card and every enemy turn. Prints the counts and every mismatch by card and field.
-## A clean run says the copy knows everything these loadouts do; a mismatch is a model gap. The
-## ones in KNOWN_MISMATCHES do not fail the run; a new one does, and exits 1.
+## --verify: the planner's copy checked against the engine before every card and every enemy turn,
+## on two sets of fights, printed apart and then summed. The fixed set is the loadout x fight matrix
+## below. The sampled set is the fights of whole runs walked by the run harness on a fixed list of
+## seeds, three players and three pledges by turns: every fight it opens carries what a run really
+## brings to that floor (deck, upgrades, relics, titles, pack, companion, Passion, HP, the realm's
+## difficulty, a boon) against an encounter the floor rolled. Prints the counts, every mismatch by card
+## and field, the predictions skipped by rule, and what no fight of either set ever held. A clean run
+## says the copy knows everything these fights do; a mismatch is a model gap. The ones in
+## KNOWN_MISMATCHES do not fail the run; a new one does, and exits 1. `--verify=fixed` and
+## `--verify=sampled` play one set alone.
 func _run_verify() -> void:
 	_cbt.verify_on = true
+	var fixed_stats := {"cards": 0, "turns": 0, "fights": 0, "mismatches": {}}
+	var sampled_stats := {"cards": 0, "turns": 0, "fights": 0, "mismatches": {}}
+	if _verify_part != "sampled":
+		_run_verify_fixed()
+		if _aborted:
+			return
+		fixed_stats = _take_verify_stats()
+	if _verify_part != "fixed":
+		_run_verify_sampled()
+		if _aborted:
+			return
+		sampled_stats = _take_verify_stats()
+	print("\nVERIFY: the planner's copy against the engine")
+	print("  fixed set:   11 loadouts x 5 fights x 25 trials, %d fights" % fixed_stats["fights"])
+	print("    cards checked: %d   enemy turns checked: %d   mismatches: %d" % [fixed_stats["cards"],
+		fixed_stats["turns"], fixed_stats["mismatches"].size()])
+	print("  sampled set: %d runs of whole Act 1 walks (players %s by turns, pledges %s by turns, seeds %d..%d), %d fights" % [
+		_sample_runs if _verify_part != "fixed" else 0, "/".join(SAMPLE_PLAYERS), "/".join(SAMPLE_PLEDGES),
+		SAMPLE_SEED_BASE, SAMPLE_SEED_BASE + _sample_runs - 1, sampled_stats["fights"]])
+	print("    cards checked: %d   enemy turns checked: %d   mismatches: %d" % [sampled_stats["cards"],
+		sampled_stats["turns"], sampled_stats["mismatches"].size()])
+	var all_mismatches: Dictionary = fixed_stats["mismatches"].duplicate()
+	for k in sampled_stats["mismatches"]:
+		if all_mismatches.has(k):
+			all_mismatches[k] = [all_mismatches[k][0] + sampled_stats["mismatches"][k][0], all_mismatches[k][1]]
+		else:
+			all_mismatches[k] = sampled_stats["mismatches"][k]
+	print("  both sets:")
+	print("  cards checked: %d   enemy turns checked: %d   distinct mismatches: %d" % [
+		fixed_stats["cards"] + sampled_stats["cards"], fixed_stats["turns"] + sampled_stats["turns"],
+		all_mismatches.size()])
+	var keys: Array = all_mismatches.keys()
+	keys.sort()
+	var fresh := 0
+	for k in keys:
+		var m: Array = all_mismatches[k]
+		var known := KNOWN_MISMATCHES.has(k)
+		fresh += 0 if known else 1
+		print("  %-44s x%-5d %s%s" % [k, m[0], m[1], "  KNOWN" if known else ""])
+		if known:
+			print("      (%s)" % KNOWN_MISMATCHES[k])
+	var stale := 0
+	for k in KNOWN_MISMATCHES:
+		if not all_mismatches.has(k):
+			print("  FAIL stale known mismatch, it no longer occurs: %s" % k)
+			stale += 1
+	_print_skips()
+	_print_holes()
+	var verdict := "%d new, %d stale" % [fresh, stale] if fresh + stale > 0 \
+		else "%d known" % KNOWN_MISMATCHES.size()
+	print("\n  %s\n\n== verify done: %s ==\n" % [_cbt.memory_summary(), verdict])
+	get_tree().quit(1 if fresh + stale > 0 else 0)
+
+
+## The counts and mismatches of the set just played, taken off the planner so the next set starts at
+## nothing; the skips and what was seen go on accumulating.
+func _take_verify_stats() -> Dictionary:
+	var out := {"cards": _cbt.verify_cards - _taken_cards, "turns": _cbt.verify_enemy_turns - _taken_turns,
+		"fights": _cbt.verify_fights - _taken_fights, "mismatches": _cbt.verify_mismatches}
+	_taken_cards = _cbt.verify_cards
+	_taken_turns = _cbt.verify_enemy_turns
+	_taken_fights = _cbt.verify_fights
+	_cbt.verify_mismatches = {}
+	return out
+
+
+var _taken_cards := 0
+var _taken_turns := 0
+var _taken_fights := 0
+
+
+## The fixed set: eleven loadouts against five fights, 25 trials each.
+func _run_verify_fixed() -> void:
 	var loadouts: Array = [
 		["bare", {}, "", &""],
 		["hound", {"pet": &"hound"}, "", &""],
@@ -117,35 +207,113 @@ func _run_verify() -> void:
 	]
 	var saved_trials := _trials
 	_trials = mini(_trials, 25)
+	_cbt.verify_where = ""
 	for lo in loadouts:
 		for f in fights:
 			_run(f[1], f[2], f[3], true, COMMIT_TARGET, f[4], lo[2], lo[3], lo[1])
 			if _aborted:
 				return
 	_trials = saved_trials
-	print("\nVERIFY: the planner's copy against the engine (%d loadouts x %d fights x 25 trials)" % [
-		loadouts.size(), fights.size()])
-	print("  cards checked: %d   enemy turns checked: %d   distinct mismatches: %d" % [
-		_cbt.verify_cards, _cbt.verify_enemy_turns, _cbt.verify_mismatches.size()])
-	var keys: Array = _cbt.verify_mismatches.keys()
-	keys.sort()
-	var fresh := 0
-	for k in keys:
-		var m: Array = _cbt.verify_mismatches[k]
-		var known := KNOWN_MISMATCHES.has(k)
-		fresh += 0 if known else 1
-		print("  %-44s x%-5d %s%s" % [k, m[0], m[1], "  KNOWN" if known else ""])
-		if known:
-			print("      (%s)" % KNOWN_MISMATCHES[k])
-	var stale := 0
-	for k in KNOWN_MISMATCHES:
-		if not _cbt.verify_mismatches.has(k):
-			print("  FAIL stale known mismatch, it no longer occurs: %s" % k)
-			stale += 1
-	var verdict := "%d new, %d stale" % [fresh, stale] if fresh + stale > 0 \
-		else "%d known" % KNOWN_MISMATCHES.size()
-	print("\n  %s\n\n== verify done: %s ==\n" % [_cbt.memory_summary(), verdict])
-	get_tree().quit(1 if fresh + stale > 0 else 0)
+
+
+## The sampled set: SAMPLE_RUNS whole runs through the run harness's own walk, its planner this one, so
+## every fight of every run is checked card by card and enemy turn by enemy turn.
+func _run_verify_sampled() -> void:
+	var walker = load("res://tools/run_harness.gd").new()
+	walker.drive_with(_cbt)
+	add_child(walker)
+	for i in _sample_runs:
+		var ok: bool = walker.walk_sampled(SAMPLE_SEED_BASE + i, SAMPLE_PLEDGES[(i / 3) % 3], SAMPLE_PLAYERS[i % 3])
+		if not ok:
+			_aborted = true
+			return
+	_cbt.verify_where = ""
+	walker.free()
+
+
+## The predictions skipped, by the rule that skipped them, with how many.
+func _print_skips() -> void:
+	print("\n  predictions skipped, by rule:")
+	var rules: Array = _cbt.verify_skipped.keys()
+	rules.sort()
+	for rule in rules:
+		print("    %-62s %d" % [rule, _cbt.verify_skipped[rule]])
+	if rules.is_empty():
+		print("    none")
+
+
+## What the registries hold that no fight of either set had, by kind. A card or enemy is met when a
+## fight began holding it (a companion's card, when one of its plays was compared); a relic, title, item
+## and companion when a fight began carrying it.
+func _print_holes() -> void:
+	var seen: Dictionary = _cbt.verify_seen
+	var kinds: Array = []  # [label, prefix, names]
+	var card_names := {}
+	for n in CardPool.build_card_index(_character):
+		card_names[n] = true
+	for id in PetPool.all_ids():
+		for c in PetPool.build_cards(id):
+			card_names[c.card_name] = true
+	card_names[CardPool.build_excalibur_card().card_name] = true
+	kinds.append(["cards", "card:", card_names.keys()])
+	var relic_names := {}
+	for list in [RelicPool._build_pool(), RelicPool._build_quest_pool(), RelicPool._build_bram_pool(),
+			RelicPool._build_neve_pool(), RelicPool._build_woken_pool()]:
+		for r in list:
+			relic_names[r.relic_name] = true
+	kinds.append(["relics", "relic:", relic_names.keys()])
+	var title_ids: Array = []
+	for t in TitlePool.get_all_titles():
+		title_ids.append(String(t.title_id))
+	kinds.append(["titles", "title:", title_ids])
+	var item_ids: Array = []
+	for id in ConsumablePool.all_ids():
+		item_ids.append(String(id))
+	kinds.append(["items", "item:", item_ids])
+	var pet_ids: Array = []
+	for id in PetPool.all_ids():
+		pet_ids.append(String(id))
+	kinds.append(["companions", "pet:", pet_ids])
+	kinds.append(["enemies", "enemy:", _registry_enemy_names()])
+	print("\n  what no fight of either set had (the registries hold it; a fight met it when it began holding it):")
+	for kind in kinds:
+		var missing: Array = []
+		for n in kind[2]:
+			var met: bool = seen.has(kind[1] + n) or (kind[0] == "cards" and seen.has("played:" + n))
+			if not met:
+				missing.append(n)
+		missing.sort()
+		print("    %-10s %d of %d never met" % [kind[0], missing.size(), kind[2].size()])
+		if missing.size() > 0:
+			print("      " + ", ".join(missing))
+	var playable_unplayed: Array = []
+	for n in card_names:
+		if seen.has("card:" + n) and not seen.has("played:" + n):
+			playable_unplayed.append(n)
+	playable_unplayed.sort()
+	print("    cards a fight held and no play of was ever compared: %d" % playable_unplayed.size())
+	if playable_unplayed.size() > 0:
+		print("      " + ", ".join(playable_unplayed))
+
+
+## Every enemy the game can field, by name: each encounter the tables name, each composition built for
+## one, and every fight an event can start. Nothing is drawn, so no random stream moves.
+func _registry_enemy_names() -> Array:
+	var names := {}
+	var keys := EnemyPool.table_keys()
+	var groups: Array = []
+	for key in keys["combat"]:
+		groups.append(EnemyPool._compose(key, 1.0))
+	for key in keys["elites"]:
+		groups.append([EnemyPool._elite(key, 1.0)])
+	for key in keys["bosses"]:
+		groups.append(EnemyPool._boss(key, 1.0))
+	for key in ContentLinter.event_fight_keys():
+		groups.append(ContentLinter.event_fight(key))
+	for group in groups:
+		for en in group:
+			names[en.enemy_name] = true
+	return names.keys()
 
 
 ## Reads the command-line arguments after `--`: --daily, --seed=N, --trials=N, --only=a,b.
@@ -162,6 +330,11 @@ func _read_args() -> void:
 			_only = a.substr(7).split(",", false)
 		elif a == "--verify":
 			_verify = true
+		elif a.begins_with("--sample-runs="):
+			_sample_runs = maxi(1, int(a.substr(14)))
+		elif a.begins_with("--verify="):
+			_verify = true
+			_verify_part = a.substr(9)  # fixed | sampled: one set alone
 
 
 # ============================================================

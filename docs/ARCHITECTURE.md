@@ -169,7 +169,7 @@ The harness's player, `HarnessCombat`, plans a whole turn at a time. It plays ea
 
 The engine emits global signals and reads global run state, so it is not something to copy and step a few hundred times a decision. The planner searches on a light model of the fight that it keeps itself. That is a second implementation of the rules, which is the thing the harness exists to avoid, so `--verify` holds the model to the engine. Before each card it predicts the state after it, and before each enemy turn it predicts the player's HP and each enemy's state after that turn. Each prediction is compared with what the engine then did. It skips what it cannot predict: an enemy turn after a bar has just broken, and the player's HP when a relic heals at the start of the turn.
 
-On the current build that is 25,633 cards and 7,061 enemy turns across 11 loadouts and 5 fights, with no mismatches. The tool keeps a list of known ones, empty at present: a run exits 0 only when every mismatch is on the list, and a new mismatch, or a listed one that stops occurring, exits 1.
+`--verify` plays two sets of fights. The first is fixed: 11 loadouts against 5 fights. The second is sampled from whole runs: on a fixed list of seeds, the deck, relics, titles, held items, companion, Passion and HP a run carries onto a floor are set against an encounter that floor can hold. On the current build that is 43,610 cards and 12,213 enemy turns, with no mismatches. The tool keeps a list of known ones, empty at present: a run exits 0 only when every mismatch is on the list, and a new mismatch, or a listed one that stops occurring, exits 1.
 ## What is rough
 
 Two of these are structural.
