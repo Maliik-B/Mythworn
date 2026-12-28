@@ -36,30 +36,13 @@ var set_piece_camera_holds := false
 
 
 func _ready() -> void:
-	# Realm-signature events are hand-authored and route through this same scene
-	# via RunManager.pending_special_event. The flag is consumed here so that
-	# subsequent regular event nodes pull from the normal pool again.
-	var special := RunManager.pending_special_event
-	if special != &"":
-		event = SpecialEvents.build(special)
-		RunManager.pending_special_event = &""
-		# A record site is an event the pool draws too: once shown here, it is not drawn again.
-		if special in MapGenerator.RECORD_SITE_IDS:
-			RunManager.note_event_seen(event)
-	else:
-		# Ordinary event node. A scripted beat may be pinned to this visit's ordinal (e.g.
-		# Cass's intro as the guaranteed 2nd event); otherwise draw from the random pool.
-		var scripted := RunManager.next_ordinary_event_script()
-		if scripted != &"":
-			event = SpecialEvents.build(scripted)
-		else:
-			# Gate out the Campfire's cache-reveal when there's nowhere downstream to seat it
-			# (see EventData.requires_treasure_payoff) so "follow the map" is never a dead choice.
-			var map = RunManager.current_map
-			var treasure_ok := map != null \
-				and MapGenerator.has_treasure_payoff(map, map.current_node_id)
-			event = EventPool.get_random_event_filtered(RngManager.event_rng, treasure_ok)
-			RunManager.note_event_seen(event)
+	# Which event this visit opens is the rules' to say: the pending special event (consumed there, so
+	# later event nodes draw from the pool again), a beat pinned to this visit's ordinal, or a draw from
+	# the pool. The id of the special event handed over is kept, to tell whether a page a fight carried
+	# here is this stage's own.
+	var visit := EventResolver.for_visit()
+	event = visit["event"]
+	var special: StringName = visit["special"]
 	_build_ui()
 	# A fight in the middle of an event (the Reliquary's chapel beast) left its page for the stage
 	# it returns to: what came before is told again, then this stage goes on under it.
@@ -77,21 +60,6 @@ func _ready() -> void:
 	if resumed:
 		_scroll_to(desc_label)
 	AudioManager.play_music("rest")
-
-
-## Seats the Campfire treasure at a node downstream of the player, then arms the quest so the
-## payoff reveals on the next return to the map. The event-selection gate already confirmed a
-## candidate exists, so the pick normally succeeds; if it fails anyway the quest is left unarmed
-## rather than marking a node that can't be reached. event_rng keeps the pick run-seed-stable.
-func _arm_campfire_treasure() -> void:
-	var map = RunManager.current_map
-	if map == null:
-		return
-	var payoff_id := MapGenerator.pick_treasure_payoff(map, map.current_node_id, RngManager.event_rng)
-	if payoff_id == -1:
-		return
-	map.nodes[payoff_id].quest_payoff_id = &"campfire"
-	RunManager.arm_quest(&"campfire")
 
 
 # ============================================================
@@ -403,52 +371,18 @@ func _on_choice_selected(index: int) -> void:
 	# A choice can launch a scripted fight instead of resolving in-scene (the
 	# Sword-in-the-Stone guardian). Combat victory routes to the follow-up beat.
 	if choice.starts_combat != &"":
-		# A pre-fight HP cost (The Reliquary: staying in contact wounds you before the
-		# beast reforms). Applied here since the combat launch skips _apply_effects, and
-		# clamped to leave 1 HP; the fight is the real threat, not the reach.
-		if choice.hp_change < 0:
-			RunManager.current_hp = maxi(1, RunManager.current_hp + choice.hp_change)
-		# A quest item delivered at the fight (the chalice left for the raiders) is spent
-		# here for the same reason: the launch skips _apply_effects.
-		if choice.spends_consumable != &"":
-			RunManager.spend_consumable_by_id(choice.spends_consumable)
-		# So is a gift left before a fight, and what the realm remembers of it.
-		if choice.gold_change < 0:
-			RunManager.gold = maxi(0, RunManager.gold + choice.gold_change)
-		if choice.spends_relic != &"":
-			RunManager.remove_relic(choice.spends_relic)
-		if choice.remembered != &"":
-			RunManager.remember_in_realm(choice.remembered)
+		# What the choice costs is paid before the fight, since the launch skips the effects: the
+		# Reliquary's wound, the chalice left for the raiders, a gift left at the mound.
+		EventResolver.pay_fight_costs(choice)
 		# The page goes with the fight to the stage it returns to, ending on the choice that started it.
 		_take_choice(choice)
 		_start_event_combat(choice.starts_combat)
 		_carry_story_into_fight()
 		return
 
-	# A wager rolls once on selection: the win/loss overrides the gold and the result text
-	# before anything is applied or shown. Other effects on the choice still land either way.
-	if choice.gamble_win_gold != 0 or choice.gamble_lose_gold != 0:
-		var won: bool = RngManager.loot_rng.randf() < choice.gamble_chance
-		choice.gold_change = choice.gamble_win_gold if won else choice.gamble_lose_gold
-		choice.result_text = choice.gamble_win_text if won else choice.gamble_lose_text
-
-	# A relic find rolls one random reward-pool relic the player doesn't own and routes it
-	# through granted_relic_id, so the grant and the summary reuse the normal relic path.
-	if choice.grants_random_relic and choice.granted_relic_id == &"":
-		var picks := RelicPool.get_reward_choices(
-			RngManager.loot_rng, 1, RunManager.get_owned_relic_names())
-		if picks.size() > 0:
-			choice.granted_relic_id = picks[0].relic_name
-
-	# A liaison relic grant rolls one unowned relic from the named liaison's dedicated pool
-	# (Bram = Records, Neve = Dispatch) and routes it through granted_relic_id, the same way
-	# the generic find does, so the grant and the summary reuse the normal relic path.
-	if choice.grants_liaison_relic != &"" and choice.granted_relic_id == &"":
-		var liaison_picks := RelicPool.get_liaison_relic_choices(
-			choice.grants_liaison_relic, RngManager.loot_rng, 1,
-			RunManager.get_owned_relic_names())
-		if liaison_picks.size() > 0:
-			choice.granted_relic_id = liaison_picks[0].relic_name
+	# A wager, a relic find and a liaison's grant roll once on selection, before anything is applied or
+	# shown: they set the choice's gold, result text and relic.
+	EventResolver.roll_choice(choice)
 
 	# A consumable grant resolves BEFORE the result shows: with both pack slots full the player
 	# must leave something behind, and the summary below has to say what actually happened.
@@ -460,7 +394,7 @@ func _on_choice_selected(index: int) -> void:
 	# lifts the result is already standing there. Its toast waits for the map.
 	_open_set_piece(choice)
 
-	_apply_effects(choice)
+	EventResolver.apply_effects(choice)
 
 	# The result goes on the page under the choice that was taken, the story above it kept.
 	var kept := _take_choice(choice)
@@ -551,167 +485,14 @@ func _grant_consumable(id: StringName) -> bool:
 	return taken
 
 
-## Launches a scripted event fight. The Sword-in-the-Stone guardian is the Beast at the
-## Stone (a champion who went to face Caedmon and came back hollowed).
-## Combat victory routes back to the "beast unmade" beat via pending_event_combat +
-## pending_special_event; the player gets no normal reward: Excalibur IS the reward.
+## Launches a scripted event fight. The rules set the run up for it (the enemies, no reward of its
+## own, the beat its victory returns to) and the screen asks for the combat scene. A key they do not
+## know leaves nothing pending, and the page is done.
 func _start_event_combat(key: StringName) -> void:
-	match key:
-		&"sword_guardian":
-			RunManager.pending_enemies.clear()
-			for guardian in EnemyPool.get_sword_guardian():
-				RunManager.pending_enemies.append(guardian)
-			RunManager.pending_gold_reward = 0
-			RunManager.pending_relic_reward = false
-			RunManager.pending_relic_is_boss = false
-			RunManager.pending_event_combat = true
-			RunManager.pending_special_event = &"sword_guardian_won"
-			SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-		&"raider_band":
-			RunManager.pending_enemies.clear()
-			for enemy in EnemyPool.get_raider_band():
-				RunManager.pending_enemies.append(enemy)
-			RunManager.pending_gold_reward = 0
-			RunManager.pending_relic_reward = false
-			RunManager.pending_relic_is_boss = false
-			RunManager.pending_event_combat = true
-			RunManager.pending_special_event = &"raider_victory"
-			SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-		&"raider_band_poisoned":
-			# The chalice was left where the band would find it: every raider opens the fight
-			# with the chalice's Poison (its value, read from the consumable's own data so the
-			# number lives in one place).
-			var chalice := ConsumablePool.get_consumable(&"poisoned_chalice")
-			RunManager.pending_enemies.clear()
-			for enemy in EnemyPool.get_raider_band_poisoned(chalice.value if chalice else 4):
-				RunManager.pending_enemies.append(enemy)
-			RunManager.pending_gold_reward = 0
-			RunManager.pending_relic_reward = false
-			RunManager.pending_relic_is_boss = false
-			RunManager.pending_event_combat = true
-			RunManager.pending_special_event = &"raider_victory"
-			SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-		&"chapel_beast":
-			RunManager.pending_enemies.clear()
-			RunManager.pending_enemies.append(EnemyPool.the_shattered_choir())
-			RunManager.pending_gold_reward = 0
-			RunManager.pending_relic_reward = false
-			RunManager.pending_relic_is_boss = false
-			RunManager.pending_event_combat = true
-			RunManager.pending_special_event = &"reliquary_won"
-			SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-		&"haugbui_force":
-			_start_haugbui_fight(false)
-		&"haugbui_gift":
-			_start_haugbui_fight(true)
-		&"barrow_warden":
-			RunManager.pending_enemies.clear()
-			for enemy in EnemyPool.get_barrow_warden():
-				RunManager.pending_enemies.append(enemy)
-			RunManager.pending_gold_reward = 0
-			RunManager.pending_relic_reward = false
-			RunManager.pending_relic_is_boss = false
-			RunManager.pending_event_combat = true
-			RunManager.pending_special_event = &"campfire_victory"
-			SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-		_:
-			push_warning("Unknown event combat key: %s" % key)
-			_show_done()
-
-
-## The guardian at the mound: the full fight by force, a short and weakened one by gift.
-func _start_haugbui_fight(by_gift: bool) -> void:
-	RunManager.pending_enemies.clear()
-	for enemy in EnemyPool.get_haugbui(by_gift):
-		RunManager.pending_enemies.append(enemy)
-	RunManager.pending_gold_reward = 0
-	RunManager.pending_relic_reward = false
-	RunManager.pending_relic_is_boss = false
-	RunManager.pending_event_combat = true
-	RunManager.pending_special_event = &"ygg_mound_given" if by_gift else &"ygg_mound_broken"
-	SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
-
-
-# ============================================================
-# APPLY EFFECTS
-# ============================================================
-
-func _apply_effects(choice: EventData.EventChoice) -> void:
-	if choice.hp_change != 0:
-		if choice.hp_change > 0:
-			RunManager.heal(choice.hp_change)
-		else:
-			# Apply damage directly without triggering run end; we handle death in the UI
-			RunManager.current_hp = max(0, RunManager.current_hp - (-choice.hp_change))
-
-	if choice.max_hp_change != 0:
-		RunManager.max_hp += choice.max_hp_change
-		if choice.max_hp_change > 0:
-			RunManager.current_hp += choice.max_hp_change
-
-	if choice.gold_change != 0:
-		RunManager.gold = max(0, RunManager.gold + choice.gold_change)
-
-	if choice.passion_change != 0:
-		RunManager.change_passion(choice.passion_change)
-
-	if choice.awarded_title_id != &"":
-		RunManager.award_title(choice.awarded_title_id)
-
-	if choice.granted_relic_id != &"":
-		var relic = RelicPool.get_relic_by_name(String(choice.granted_relic_id))
-		if relic and not RunManager.has_relic(relic.relic_name):
-			RunManager.add_relic(relic)
-
-	# A memory ("remembrance") card granted straight to the deck: the one-off reward from
-	# a memory event. add_card_to_deck duplicates it, so the deck owns a fresh instance.
-	if choice.granted_card_id != &"":
-		var mem = CardPool.get_memory_card(choice.granted_card_id)
-		if mem:
-			RunManager.add_card_to_deck(mem)
-
-	# Accepting a plea arms a cross-map questline: the payoff node reveals on the next return
-	# to the map (map_scene plays the arm flourish + objective toast). The raider payoff is
-	# already seated at gen; the Campfire cache has no pre-placed node, so arming it first
-	# picks + tags a node downstream of where the player stands (the event-selection gate
-	# guaranteed one exists). A failed pick (shouldn't happen) just leaves the quest unarmed.
-	if choice.arms_quest != &"":
-		if choice.arms_quest == &"campfire":
-			_arm_campfire_treasure()
-		else:
-			RunManager.arm_quest(choice.arms_quest)
-
-	# Faction-aligned acts shift the realm's court<->folk standing.
-	if choice.standing_change != 0:
-		RunManager.change_realm_standing(RunManager.current_realm_id, choice.standing_change)
-
-	# Queue a one-shot boon for the next combat (the Shade at the Cross's lent courage).
-	if choice.grants_combat_boon != &"":
-		RunManager.pending_combat_boon = choice.grants_combat_boon
-
-	# Queue a skip of the next map node (the Tourney's walk-on shortcut).
-	if choice.skips_next_node:
-		RunManager.pending_skip_node = true
-
-	# A quest item delivered by this choice leaves the pack; a companion joins it.
-	if choice.spends_consumable != &"":
-		RunManager.spend_consumable_by_id(choice.spends_consumable)
-	if choice.grants_pet != &"":
-		RunManager.set_pet(choice.grants_pet)
-
-	if choice.remembered != &"":
-		RunManager.remember_in_realm(choice.remembered)
-
-	# A forgotten relic woken at a record site: the one it had takes the dormant form's place.
-	if choice.wakes_relic != &"":
-		RunManager.wake_relic_by_name(String(choice.wakes_relic))
-
-	# A refusal's curse (the higher tier of consequence): a permanent unplayable card wedged
-	# into the run deck: the spurned party's parting gift, dead weight for the rest of the run.
-	if choice.grants_curse != &"":
-		var curse = CardPool.get_curse_card(choice.grants_curse)
-		if curse:
-			RunManager.add_card_to_deck(curse)
+	if EventResolver.start_fight(key):
+		SceneTransition.change_scene("res://scenes/combat/combat_scene.tscn")
+	else:
+		_show_done()
 
 
 func _show_effect_summary(choice: EventData.EventChoice) -> void:

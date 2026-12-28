@@ -17,7 +17,7 @@ const DEFINITION_FILES: Array[String] = [
 	"res://scripts/core/relic_pool.gd", "res://scripts/core/consumable_pool.gd",
 	"res://scripts/core/pet_pool.gd", "res://scripts/core/title_pool.gd",
 ]
-const EVENT_SCENE := "res://scenes/event/event_scene.gd"
+const EVENT_RESOLVER := "res://scripts/core/event_resolver.gd"
 const SPECIAL_EVENTS := "res://scripts/core/special_events.gd"
 const EVENT_POOL := "res://scripts/core/event_pool.gd"
 const ENEMY_POOL := "res://scripts/core/enemy_pool.gd"
@@ -36,7 +36,8 @@ const ANCHORS := {
 	"pool_event_funcs": ["event builders in the event pool", ["_scriptorium", "_the_tourney"]],
 	"pool_event_appended": ["events appended to the pool", ["_scriptorium", "_reliquary"]],
 	"pool_event_scene_calls": ["event builders the special events call", ["_reliquary"]],
-	"combat_keys_known": ["event fight keys in the event scene", ["sword_guardian", "barrow_warden"]],
+	"combat_keys_known": ["event fight keys in EventResolver", ["sword_guardian", "barrow_warden"]],
+	"fight_follow_up_keys": ["event fights with a follow-up beat", ["sword_guardian", "barrow_warden"]],
 	"boons_known": ["combat boons the engine applies", ["wandering_vigor"]],
 	"relics": ["relics", ["Excalibur", "The Oath-Ring"]],
 	"consumables": ["consumables", ["traveller_salve", "poisoned_chalice"]],
@@ -179,7 +180,7 @@ func _gather() -> Dictionary:
 	w["pool_event_funcs"] = _regex_all(texts.get(EVENT_POOL, ""),
 		"static func (_\\w+)\\(\\) -> EventData", 1)
 	w["pool_event_appended"] = _regex_all(texts.get(EVENT_POOL, ""), "pool\\.append\\((_\\w+)\\(\\)\\)", 1)
-	var scene_text: String = texts.get(EVENT_SCENE, "")
+	var resolver_text: String = texts.get(EVENT_RESOLVER, "")
 	w["pool_event_scene_calls"] = _regex_all(special_text, "EventPool\\.(_\\w+)\\(", 1)
 
 	# --- references to special event ids written as literals ---
@@ -192,6 +193,9 @@ func _gather() -> Dictionary:
 				refs.append([kind.strip_edges(), id, path])
 		for id in _regex_all(t, "scripted_event_schedule\\[\\w+\\] = &\"(\\w+)\"", 1):
 			refs.append(["scripted_event_schedule", id, path])
+		if path == EVENT_RESOLVER:
+			for id in _regex_all(t, "&\"\\w+\":\\s*&\"(\\w+)\"", 1):
+				refs.append(["FIGHT_FOLLOW_UP", id, path])
 		for id in _regex_all(t, "RECORD_SITE_IDS[^=]*= \\[([^\\]]*)\\]", 1):
 			for m in _regex_all(id, "&\"(\\w+)\"", 1):
 				refs.append(["RECORD_SITE_IDS", m, path])
@@ -209,7 +213,7 @@ func _gather() -> Dictionary:
 	w["special_uses"] = uses
 
 	# --- combat keys and boons ---
-	w["combat_keys_known"] = _match_arms(scene_text, "func _start_event_combat(")
+	w["combat_keys_known"] = _match_arms(resolver_text, "func fight_enemies(")
 	w["boons_known"] = _match_arms(texts.get("res://scripts/core/combat_engine.gd", ""),
 		"func _apply_pending_combat_boon(")
 
@@ -316,6 +320,10 @@ func _gather() -> Dictionary:
 	w["boss_keys"] = fights["boss_keys"]
 	w["boss_arms"] = _match_arms(pool_text, "static func _boss(", "")
 	w["event_fights_unbuilt"] = fights["unbuilt"]
+	var follow_up_keys: Array = []
+	for key in EventResolver.FIGHT_FOLLOW_UP:
+		follow_up_keys.append(String(key))
+	w["fight_follow_up_keys"] = follow_up_keys
 
 	# --- quests ---
 	w["quests_completed"] = _regex_all_texts(texts, "complete_quest\\(&\"(\\w+)\"\\)")
@@ -459,7 +467,7 @@ func _add_effect_record(where: String, e: AddCardEffect) -> Dictionary:
 ## Every enemy the game can field, each once by name: every encounter the tables name (the
 ## openers and regular rows, the elites, the bosses), every composition `_compose` holds an arm for
 ## (so a fight built and not yet seated is met too), and every fight an event can start, given as
-## the event scene's combat keys. Nothing is drawn, so no random stream moves. Returns
+## EventResolver's fight keys. Nothing is drawn, so no random stream moves. Returns
 ## "enemies", "encounter_keys" (the table's regular keys) and "unbuilt" (event fight keys this
 ## function builds no enemies for).
 func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
@@ -491,32 +499,22 @@ func _all_enemies(event_fight_keys: Array, pool_text: String) -> Dictionary:
 		"boss_keys": keys["bosses"], "unbuilt": unbuilt}
 
 
-## The enemies an event fight key starts, as _start_event_combat hands them to the combat (the
-## act is 1 and the poisoned band's dose is the one a chalice carries). Empty for a key it does
-## not know. Static, so the gamebreak hunt meets the same fights the linter checks.
+## The enemies an event fight key starts, as the combat is handed them (the act is the run's, 1 for
+## the linter, and the poisoned band's dose is the one a chalice carries). Empty for a key the
+## fights do not know. Static, so the gamebreak hunt meets the same fights the linter checks.
 static func event_fight(key: String) -> Array:
-	match key:
-		"sword_guardian":
-			return EnemyPool.get_sword_guardian()
-		"raider_band":
-			return EnemyPool.get_raider_band()
-		"raider_band_poisoned":
-			return EnemyPool.get_raider_band_poisoned(4)
-		"chapel_beast":
-			return [EnemyPool.the_shattered_choir()]
-		"haugbui_force":
-			return EnemyPool.get_haugbui(false)
-		"haugbui_gift":
-			return EnemyPool.get_haugbui(true)
-		"barrow_warden":
-			return EnemyPool.get_barrow_warden()
-	return []
+	return EventResolver.fight_enemies(StringName(key))
 
 
-## The event fight keys the event scene's _start_event_combat knows, gathered from the scene's own
-## text the way the linter gathers them, so a key added there reaches the hunt with no second list.
+## The event fight keys EventResolver.fight_enemies knows, gathered from its own text the way the
+## linter gathers them, so a key added there reaches the hunt with no second list. A scan that finds
+## none is an error, not an empty list: a renamed function or a moved file would otherwise hand the
+## hunt nothing to meet.
 static func event_fight_keys() -> Array:
-	return _match_arms(FileAccess.get_file_as_string(EVENT_SCENE), "func _start_event_combat(")
+	var keys := _match_arms(FileAccess.get_file_as_string(EVENT_RESOLVER), "func fight_enemies(")
+	if keys.is_empty():
+		push_error("The scan of %s for the arms of fight_enemies() found no event fight keys" % EVENT_RESOLVER)
+	return keys
 
 
 ## The special event ids SpecialEvents.build builds, gathered from its own text, so an id added
@@ -1035,7 +1033,13 @@ func _rule_enemies_met(w: Dictionary) -> Array:
 		if not w["boss_arms"].has(key):
 			out.append("a table names the boss '%s' but _boss has no arm for it, so it fields no boss" % key)
 	for key in w["event_fights_unbuilt"]:
-		out.append("the event scene starts the fight '%s' and the linter builds no enemies for it" % key)
+		out.append("the event fights include '%s' and the linter builds no enemies for it" % key)
+	for key in w["combat_keys_known"]:
+		if not w["fight_follow_up_keys"].has(key):
+			out.append("fight_enemies builds the event fight '%s' and FIGHT_FOLLOW_UP names no beat after it" % key)
+	for key in w["fight_follow_up_keys"]:
+		if not w["combat_keys_known"].has(key):
+			out.append("FIGHT_FOLLOW_UP names the event fight '%s' and fight_enemies has no arm for it" % key)
 	return out
 
 
@@ -1191,6 +1195,10 @@ func _self_test(w: Dictionary) -> void:
 			x["encounter_keys"].append("a_pairing_with_no_arm")],
 		["the linter meets every enemy the pool defines and the game can field", func(x):
 			x["event_fights_unbuilt"].append("a_fight_with_no_builder")],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["combat_keys_known"].append("a_fight_with_no_follow_up")],
+		["the linter meets every enemy the pool defines and the game can field", func(x):
+			x["fight_follow_up_keys"].append("a_follow_up_with_no_fight")],
 		["the linter meets every enemy the pool defines and the game can field", func(x):
 			x["elite_keys"].append("an_elite_with_no_arm")],
 		["the linter meets every enemy the pool defines and the game can field", func(x):

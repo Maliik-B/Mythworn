@@ -128,6 +128,7 @@ func _ready() -> void:
 	await _test_event_page()
 	await _test_master_of_game_peek()
 	await _test_catalogue_special_ids()
+	_test_event_resolver()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -5064,7 +5065,6 @@ func _test_master_of_game() -> void:
 		placed == 40)
 	_check("it sits mid-act, on an event node that is no quest node", mid and clean)
 
-	var es: Control = load("res://scenes/event/event_scene.gd").new()
 	var ev: EventData = SpecialEvents._build_master_of_game_event()
 	var animals := 0
 	var priced := true
@@ -5115,12 +5115,11 @@ func _test_master_of_game() -> void:
 		and hawk_choice.result_text.find("The Hound you came with") != -1
 		and hawk_choice.result_text.find("see it fed") != -1)
 	RunManager.gold = 100
-	es._apply_effects(hawk_choice)
+	EventResolver.apply_effects(hawk_choice)
 	_check("taking the hawk costs 75 and replaces the hound", RunManager.gold == 25
 		and RunManager.pet_id == &"hawk")
-	es._apply_effects(leave)
+	EventResolver.apply_effects(leave)
 	_check("leaving them with him changes nothing", RunManager.gold == 25 and RunManager.pet_id == &"hawk")
-	es.free()
 	_reset_consumable_state()
 
 
@@ -7409,6 +7408,73 @@ func _test_catalogue_special_ids() -> void:
 		and RunManager.events_seen.has(fallback.event_name))
 
 
+## The event rules answer with no screen loaded. An unknown fight key answers false and leaves nothing
+## pending; each known key sets its enemies and its follow-up beat and no reward; the keys the fight
+## table scans out of its own text are the keys of the follow-up table; a wager draws once, from the
+## loot stream and no other; and the scans that hand the tools their lists find what they should.
+func _test_event_resolver() -> void:
+	print("-- Event resolver --")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 515153)
+	RunManager.pending_enemies.clear()
+	RunManager.pending_event_combat = false
+	RunManager.pending_special_event = &""
+	_check("an unknown fight key answers false and leaves nothing pending",
+		not EventResolver.start_fight(&"no_such_fight") and RunManager.pending_enemies.is_empty()
+		and not RunManager.pending_event_combat and RunManager.pending_special_event == &"")
+	var keys: Array = load("res://tools/content_linter.gd").event_fight_keys()
+	var table_keys: Array = []
+	for k in EventResolver.FIGHT_FOLLOW_UP:
+		table_keys.append(String(k))
+	var sorted_scan := keys.duplicate()
+	sorted_scan.sort()
+	table_keys.sort()
+	_check("the fight table's own arms and its follow-up table name the same fights, seven of them",
+		sorted_scan == table_keys and keys.size() == 7)
+	var every_fight_set := true
+	for k in EventResolver.FIGHT_FOLLOW_UP:
+		RunManager.pending_enemies.clear()
+		RunManager.pending_special_event = &""
+		RunManager.pending_gold_reward = 99
+		var started := EventResolver.start_fight(k)
+		every_fight_set = every_fight_set and started and not RunManager.pending_enemies.is_empty() \
+			and RunManager.pending_event_combat and RunManager.pending_gold_reward == 0 \
+			and not RunManager.pending_relic_reward \
+			and RunManager.pending_special_event == EventResolver.FIGHT_FOLLOW_UP[k] \
+			and SpecialEvents.build(RunManager.pending_special_event) != null
+	RunManager.pending_enemies.clear()
+	RunManager.pending_event_combat = false
+	RunManager.pending_special_event = &""
+	_check("each known fight sets enemies, no reward and the beat its victory returns to, and that beat is built",
+		every_fight_set)
+	# A wager: one draw from the loot stream and none from the other four, and the roll decides the gold.
+	var wager := EventData.EventChoice.new()
+	wager.gamble_win_gold = 40
+	wager.gamble_lose_gold = -20
+	wager.gamble_win_text = "won"
+	wager.gamble_lose_text = "lost"
+	var others_before: Array = [RngManager.deck_rng.state, RngManager.enemy_rng.state,
+		RngManager.event_rng.state, RngManager.map_rng.state]
+	var probe := RandomNumberGenerator.new()
+	probe.seed = RngManager.loot_rng.seed
+	probe.state = RngManager.loot_rng.state
+	var expect_win := probe.randf() < wager.gamble_chance
+	EventResolver.roll_choice(wager)
+	_check("a wager draws once from the loot stream, and from no other",
+		RngManager.loot_rng.state == probe.state
+		and others_before == [RngManager.deck_rng.state, RngManager.enemy_rng.state,
+			RngManager.event_rng.state, RngManager.map_rng.state]
+		and wager.gold_change == (40 if expect_win else -20)
+		and wager.result_text == ("won" if expect_win else "lost"))
+	var plain := EventData.EventChoice.new()
+	var loot_before: int = RngManager.loot_rng.state
+	EventResolver.roll_choice(plain)
+	_check("a choice with no roll draws nothing", RngManager.loot_rng.state == loot_before)
+	var ids: Array = load("res://tools/content_linter.gd").special_event_ids()
+	_check("the scans that hand the tools their lists find the special ids and the fight keys",
+		ids.has("sword_in_stone") and ids.has("ygg_mound_given") and keys.has("sword_guardian")
+		and keys.has("haugbui_gift"))
+
+
 ## R9: an event's page keeps its story. The opening stays when a choice is taken, the choice stays as a
 ## marked line with its result and summary under it, and the Reliquary's next stage goes on below in
 ## the same scene. Across the chapel beast's fight the page is carried to the stage it returns to,
@@ -7958,7 +8024,6 @@ func _test_forgotten_relics() -> void:
 	# --- The sites: one waking option per dormant relic carried, none otherwise, and the relic's
 	# own wake line in the outcome.
 	RunManager.relics.clear()
-	var es: Control = load("res://scenes/event/event_scene.gd").new()
 	var scrip_none: EventData = EventPool._scriptorium()
 	var tourn_none: EventData = EventPool._the_tourney()
 	var struck_none: EventData = SpecialEvents._build_reliquary_struck_event()
@@ -7980,14 +8045,13 @@ func _test_forgotten_relics() -> void:
 		shield_wake != null and shield_wake.text.find("the plain shield") != -1
 		and shield_wake.result_text.find("a hart, lying down") != -1
 		and shield_wake.gold_change == 0 and shield_wake.awarded_title_id == &"")
-	es._apply_effects(shield_wake)
+	EventResolver.apply_effects(shield_wake)
 	_check("taking it wakes the shield in place and leaves the comb asleep",
 		RunManager.has_relic("The Hart's Shield") and RunManager.get_forgotten_relics().size() == 1)
 	_check("the sites resolve as scripted events by id",
 		SpecialEvents.build(&"scriptorium").event_name == "The Scriptorium"
 		and SpecialEvents.build(&"tourney").event_name == "The Tourney"
 		and SpecialEvents.build(&"reliquary").event_name == "The Reliquary")
-	es.free()
 
 	# --- The seated record site: once a map, late, one of the three, beside the huntsman.
 	var seated := 0

@@ -20,7 +20,7 @@ var weakened: bool = false
 # armed: on arm its glyph reveals and entering it routes to the quest's payoff instead of its
 # original node type. Both hold the same quest id (&"" = not a quest node). The raider pair is
 # seated at gen (MapGenerator._place_raider_questline); the Campfire cache tags its payoff at
-# runtime (event_scene._arm_campfire_treasure picks a node downstream of the fire).
+# runtime (EventResolver._arm_campfire_treasure picks a node downstream of the fire).
 var quest_giver_id: StringName = &""
 var quest_payoff_id: StringName = &""
 # A scripted event node: an EVENT node that always shows one named hand-authored event

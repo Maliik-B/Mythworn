@@ -3,7 +3,7 @@ extends Node
 ##
 ## Walks a representative Act-1 node sequence with the REAL systems: EnemyPool encounters, the
 ## shared HarnessCombat policy over the real CombatEngine, CardPool reward drafting, EventPool and
-## the event scene's own builders, ConsumablePool shop stock, and RunManager state (HP / gold /
+## SpecialEvents' own builders, ConsumablePool shop stock, and RunManager state (HP / gold /
 ## Passion / deck / pack / companion / titles) PERSISTING across nodes exactly as in a real run.
 ## Non-combat nodes are resolved by decision policies operating on the real pools, not by clicking UI.
 ##
@@ -42,13 +42,6 @@ const LAYOUT := [
 	"rest", "sword", "shop", "huntsman", "event", "combat",
 	"elite", "record", "rest", "combat", "boss",
 ]
-
-## Which special event follows a scripted event fight (event_scene._start_event_combat).
-const FIGHT_FOLLOW_UP := {
-	&"sword_guardian": &"sword_guardian_won", &"raider_band": &"raider_victory",
-	&"raider_band_poisoned": &"raider_victory", &"chapel_beast": &"reliquary_won",
-	&"barrow_warden": &"campfire_victory",
-}
 
 ## Titles, best first, for the two slots: the harness wears the best it has earned.
 const TITLE_PREFERENCE: Array[StringName] = [
@@ -394,22 +387,9 @@ func _encounter(node: String, floor_num: int) -> Array[EnemyData]:
 			return EnemyPool.get_combat_encounter(floor_num)
 
 
-## The scripted event fights, as event_scene._start_event_combat sets them up.
+## The scripted event fights, as the game sets them up (EventResolver.fight_enemies).
 func _event_enemies(key: StringName) -> Array[EnemyData]:
-	var out: Array[EnemyData] = []
-	match key:
-		&"sword_guardian":
-			out.assign(EnemyPool.get_sword_guardian())
-		&"raider_band":
-			out.assign(EnemyPool.get_raider_band())
-		&"raider_band_poisoned":
-			var chalice := ConsumablePool.get_consumable(&"poisoned_chalice")
-			out.assign(EnemyPool.get_raider_band_poisoned(chalice.value if chalice else 4))
-		&"chapel_beast":
-			out.append(EnemyPool.the_shattered_choir())
-		&"barrow_warden":
-			out.assign(EnemyPool.get_barrow_warden())
-	return out
+	return EventResolver.fight_enemies(key)
 
 
 ## A relic reward after an elite/boss (the real reward flow offers 3; we take the
@@ -593,7 +573,7 @@ func _resolve_event(ev: EventData, node_index: int, take_fight: bool, depth: int
 		var res := _run_combat(enemies, node_index)
 		if not res["won"]:
 			return false
-		var follow: StringName = FIGHT_FOLLOW_UP.get(best.starts_combat, &"")
+		var follow: StringName = EventResolver.FIGHT_FOLLOW_UP.get(best.starts_combat, &"")
 		if follow != &"":
 			return _resolve_event(SpecialEvents.build(follow), node_index, false, depth + 1)
 		return true
@@ -603,7 +583,7 @@ func _resolve_event(ev: EventData, node_index: int, take_fight: bool, depth: int
 	return true
 
 
-## The effects of a taken choice, in event_scene._apply_effects' order where it matters. HP is
+## The effects of a taken choice, in EventResolver.apply_effects' order where it matters. HP is
 ## applied directly (events bypass block), clamped; gold, Passion, standing and the grants go
 ## through the normal paths. Quest arming is not modelled (the walk has no map to place a payoff).
 func _apply_choice(c: EventData.EventChoice) -> void:

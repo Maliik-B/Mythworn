@@ -45,7 +45,7 @@ class EventChoice extends RefCounted:
 	## (RunManager.arm_quest): the payoff node elsewhere on the map reveals and becomes the
 	## quest's payoff on the next map return. Used by the raiders' plea (&"raiders") and the
 	## Campfire's cache-reveal (&"campfire", which also runtime-picks + tags its payoff node in
-	## event_scene._arm_campfire_treasure). See MapNode quest fields + map_scene.
+	## EventResolver._arm_campfire_treasure). See MapNode quest fields + map_scene.
 	var arms_quest: StringName = &""
 	## Favor gate: if &"folk" / &"court", this choice is only selectable while the player
 	## holds that faction's favor (RunManager.has_folk_favor / has_court_favor). Otherwise it
