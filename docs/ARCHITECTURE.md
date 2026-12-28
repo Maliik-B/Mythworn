@@ -174,7 +174,7 @@ On the current build that is 25,633 cards and 7,061 enemy turns across 11 loadou
 
 Two of these are structural.
 
-- **In 11 of the 16 screens the layout is built in code.** Each of those `.tscn` files is a root node and a script, and the script constructs the interface when the scene loads, where Godot's own way is to lay it out in the scene file, as the other five do. The price is long screen scripts and no layout work in the editor. `scenes/combat/combat_scene.gd` is the largest at about 3,300 lines.
+- **In 8 of the 16 screens the layout is built in code.** Each of those `.tscn` files is a root node and a script, and the script constructs the interface when the scene loads, where Godot's own way is to lay it out in the scene file, as the other eight do. The price is long screen scripts and no layout work in the editor. `scenes/combat/combat_scene.gd` is the largest at about 3,300 lines.
 - **The engine knows some content by name.** A relic or title whose effect does not fit the generic triggers is handled inside `CombatEngine`, as are Camelot's own scoring and one event's boon, so each adds a field and a branch there.
 
 One is a gap in behaviour.

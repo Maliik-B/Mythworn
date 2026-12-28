@@ -156,6 +156,7 @@ func _ready() -> void:
 	_test_crown_is_offered()
 	_test_card_reward_fills_its_file()
 	_test_relic_reward_fills_its_file()
+	_test_crown_fills_its_file()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3045,6 +3046,14 @@ const LAYOUT_IN_SCENE := [
 		"named": ["Background", "Vignette", "HoverNote", "Margin", "Margin/Column", "Margin/Column/Title",
 		"Margin/Column/Subtitle", "Margin/Column/RelicRow", "Margin/Column/SkipButton",
 		"Margin/Column/OwnedLabel"]},
+	{"scene": "res://scenes/camelot/crown_decision_scene.tscn", "added": 0, "after": "", "before": "",
+		"named": ["Background", "Vignette", "Margin", "Margin/Column", "Margin/Column/Title",
+		"Margin/Column/Description", "Margin/Column/Spacer", "Margin/Column/ButtonRow",
+		"Margin/Column/ButtonRow/TakePanel", "Margin/Column/ButtonRow/TakePanel/TakeBox",
+		"Margin/Column/ButtonRow/TakePanel/TakeBox/TakeTitle", "Margin/Column/ButtonRow/TakePanel/TakeBox/TakeText",
+		"Margin/Column/ButtonRow/RefusePanel", "Margin/Column/ButtonRow/RefusePanel/RefuseBox",
+		"Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseTitle",
+		"Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseText"]},
 ]
 
 
@@ -3357,6 +3366,39 @@ func _test_relic_reward_fills_its_file() -> void:
 		and spent_subtitle.get_theme_color("font_color") == Color(0.95, 0.7, 0.2)
 	spent.free()
 	_check("the relic reward with nothing left to offer says so, in its other colour, with no panel", spent_ok)
+
+
+## The crown keeps its layout and its words in its scene file. Its description and its refusal read the
+## file's own words, with no carriage return in them, until the people's line is held, and then the
+## longer text and the other refusal are set in their place.
+func _test_crown_fills_its_file() -> void:
+	print("-- The crown --")
+	var crown_path := "res://scenes/camelot/crown_decision_scene.tscn"
+	var crown_file: Control = load(crown_path).instantiate()
+	var plain_text: String = crown_file.get_node("Margin/Column/Description").text
+	var plain_refusal: String = crown_file.get_node("Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseText").text
+	crown_file.free()
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 20261228)
+	RunManager.realm_standing[&"camelot"] = 0
+	var plain: Control = load(crown_path).instantiate()
+	get_tree().root.add_child(plain)
+	var plain_ok: bool = not plain_text.contains(String.chr(13)) \
+		and plain.get_node("Margin/Column/Description").text == plain_text \
+		and plain.get_node("Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseText").text == plain_refusal
+	plain.free()
+	RunManager.realm_standing[&"camelot"] = RunManager.PEOPLES_CHAMPION_THRESHOLD
+	var champion: Control = load(crown_path).instantiate()
+	get_tree().root.add_child(champion)
+	var champion_text: String = champion.get_node("Margin/Column/Description").text
+	var champion_ok: bool = champion_text != plain_text and champion_text.begins_with("Caedmon is fallen, and Camelot kneels.") \
+		and champion_text.ends_with("Do you take it?") \
+		and champion.get_node("Margin/Column/ButtonRow/RefusePanel/RefuseBox/RefuseText").text \
+			== "Stay what they made you. Their champion, not their king."
+	champion.free()
+	RunManager.realm_standing.clear()
+	RunManager.earned_title_ids.clear()
+	_check("the crown reads the file's words, and the people's champion's longer text and refusal once that line is held",
+		plain_ok and champion_ok)
 
 
 ## A run at the end of Camelot's first act with no title earned. The standing is written straight in,
