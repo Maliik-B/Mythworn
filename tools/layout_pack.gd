@@ -1,18 +1,31 @@
 extends Node
 ## Packs the static nodes a screen's script builds into its scene file, owned by the root, with
 ## their properties, styles and layout as the code left them, so nothing is copied by hand.
-## Run (headless is fine):
+## Run. `--list` is fine headless; `--out` and `--check` need a window and refuse a headless run,
+## because headless Godot reports a font's metrics about twice the windowed ones, so a node whose size
+## the script sets from a label's or button's own minimum would be packed at the wrong one. A windowed
+## run borrows the picture proof's host window (borderless, unfocusable, off the desktop, 1920x1080,
+## the size the pictures are laid out at), so nothing appears on the desktop:
 ##   godot --headless --path . res://tools/layout_pack.tscn --quit-after 600 -- --scene=<res://...tscn> --list
-##   godot --headless --path . res://tools/layout_pack.tscn --quit-after 600 -- --scene=<res://...tscn> --names=<file> --out=<res://...tscn> [--verify]
-## Either takes `--state=<picture id>` (below). `--list` makes the screen and prints every node its
+##   godot --path . --log-file <log> res://tools/layout_pack.tscn --quit-after 600 -- --scene=<res://...tscn> --names=<file> --out=<res://...tscn> [--verify]
+##   godot --path . --log-file <log> res://tools/layout_pack.tscn --quit-after 600 -- --scene=<res://...tscn> --names=<file> --check=<res://...tscn>
+## Any takes `--state=<picture id>` (below). `--list` makes the screen and prints every node its
 ## script built, as a child-index path from the root (`13/0/1`), its class and its text. The names
 ## file then says what each is, one per line:
 ##   0 = Background        a node, by its path, and the name it has in the scene file
 ##   13/0/1 = %Subtitle    a leading % makes it a unique name, reached as `%Subtitle`
 ##   1-12 = skip           a range of siblings (the last number of the path) left to the code
+##   only in file = Center/Content/NoticeLabel
+##                         a node the file holds and this run's state does not build, by its path of
+##                         names from the root (`--check` only)
 ## Every node is named or skipped; one that is neither stops the run and is listed, so none is
 ## dropped by accident. `--check=<scene>` instead of `--out` compares a scene file already on disk
 ## (one edited by hand after it was written) with the built screen and prints each difference.
+## A node named `only in file` is passed over with everything under it, and printed as passed over,
+## on one condition: it is hidden in the file. One shown in the file, one the screen did build and
+## one the file has no node for are each a difference, so the line cannot go stale. This is how a
+## screen whose nodes come and go with its state is checked in each state against one scene file,
+## with one names file a state and no copy of the file.
 ## `--out` writes the scene (give a scratch path first and read it). `--verify` then loads the
 ## written file without entering the tree and compares it with the built screen, node by node,
 ## property by property.
@@ -47,8 +60,10 @@ extends Node
 ##
 ## What the comparison reads: both sides' stored properties (the union of the two lists, so a theme
 ## override or a metadata entry the file sets and the screen never did is reported, and so is one the
-## screen set and the file lacks), a node's script (by path), its groups, its name, class, children
-## in order. Every difference is printed as DIFFERS and fails the check. No difference is allowed:
+## screen set and the file lacks), a node's script (by path), its groups, its name, class and its
+## children, matched by name: a node both sides hold is compared to the bottom, one only a side holds
+## is a difference named by its path (and the comparison goes on past it), and the nodes both sides
+## hold must stand in the same order. Every difference is printed as DIFFERS and fails the check. No difference is allowed:
 ## `layout_mode` and `anchors_preset`, the two editor-only properties a file could differ in, agree
 ## with the built screen once the mode is written by the rule above and no child carries a preset, so
 ## a file that differs in either is a real difference. Line ends inside a string are read as one kind.
@@ -67,10 +82,13 @@ extends Node
 
 ## Where a state keeps the save and the profile it is built on, when the run has no folder of its own.
 const STATE_DIR := "user://layout_pack_state"
+## The key of a names-file line that passes over a node only the file holds (see the header).
+const ONLY_IN_FILE := "only in file"
 
 var _names := {}    # child-index path -> the name it is given
 var _skips := []    # [parent path, first index, last index]
-var _proof: Node    # the picture proof, borrowed for `--state`
+var _proof: Node    # the picture proof, borrowed for `--state` and for its host window
+var _passed := {}   # `only in file` path -> 0 not met, 1 passed over, 2 a difference
 
 
 func _ready() -> void:
@@ -97,6 +115,11 @@ func _ready() -> void:
 			verify = true
 		elif arg.begins_with("--check="):
 			check = arg.substr(8)
+	var windowed := DisplayServer.get_name() != "headless"
+	if not windowed and (out != "" or check != ""):
+		print("LAYOUT PACK: --out and --check need a window, since headless Godot measures a font about twice as large as a window does; run it without --headless (the window opens off the desktop), and use --headless only for --list.")
+		get_tree().quit(1)
+		return
 	if state != "":
 		if not state in state_ids():
 			print("LAYOUT PACK: the picture proof draws no picture named %s. Its pictures: %s" % [state, ", ".join(state_ids())])
@@ -108,6 +131,7 @@ func _ready() -> void:
 			return
 		if scene_path == "":
 			scene_path = state_scene(state)
+	if state != "" or out != "" or check != "":
 		_proof = (load("res://tools/screen_proof.gd") as GDScript).new()
 		if not _proof.lend(STATE_DIR):
 			print("LAYOUT PACK: could not make a folder for the state's own save and profile.")
@@ -116,8 +140,14 @@ func _ready() -> void:
 			get_tree().quit(1)
 			return
 		add_child(_proof)  # in the tree, its clock is held and its waits work
-		_proof._reset_world()
-		_proof._prepare(state)
+		if windowed:
+			# The window the pictures are laid out in, so the sizes a font gives are the screen's own.
+			_proof._host_window()
+			for i in 3:
+				await get_tree().process_frame
+		if state != "":
+			_proof._reset_world()
+			_proof._prepare(state)
 	var packed := load(scene_path) as PackedScene
 	if packed == null:
 		print("LAYOUT PACK: no scene at %s" % scene_path)
@@ -134,6 +164,10 @@ func _ready() -> void:
 		return
 	if names_file == "" or (out == "" and check == "") or not _read_names(names_file):
 		print("LAYOUT PACK: give --names=<file> and --out=<scene> or --check=<scene>, or --list.")
+		_quit(1)
+		return
+	if out != "" and not _passed.is_empty():
+		print("LAYOUT PACK: `only in file` lines belong to --check: a file that is written holds exactly what the script built.")
 		_quit(1)
 		return
 	var unnamed: Array[String] = []
@@ -257,7 +291,11 @@ func _verify_file(root: Node, file: String) -> bool:
 		print("LAYOUT PACK: could not load %s" % file)
 		return false
 	var again := loaded.instantiate()
-	compare(root, again, root.name, root, diffs)
+	compare(root, again, root.name, root, diffs, _passed)
+	diffs.append_array(unmet_passes(_passed))
+	for p in _passed:
+		if _passed[p] == 1:
+			print("  passed over %s (hidden in the file, not built in this run)" % p)
 	for d in diffs:
 		print("  DIFFERS " + d)
 	print("LAYOUT PACK: %s" % ("verified, the file holds what the script built" if diffs.is_empty() \
@@ -285,7 +323,9 @@ func _read_names(file: String) -> bool:
 			continue
 		var path := line.get_slice("=", 0).strip_edges()
 		var name_text := line.get_slice("=", 1).strip_edges()
-		if name_text == "skip":
+		if path == ONLY_IN_FILE:
+			_passed[name_text] = 0
+		elif name_text == "skip":
 			var parent := path.rsplit("/", true, 1)[0] if "/" in path else ""
 			var last := path.get_slice("/", path.count("/"))
 			_skips.append([parent, int(last.get_slice("-", 0)), int(last.get_slice("-", 1))])
@@ -438,10 +478,12 @@ static func _remap(line: String, swaps: Dictionary) -> String:
 	return line
 
 
-## Compares the built node with the one loaded from a scene file: class, name, children in order,
-## the groups, and every stored property of either side, each difference added to `diffs`. A
-## control's position and size are not read: the anchors and offsets they follow from are.
-static func compare(built: Node, loaded: Node, path: String, root: Node, diffs: Array[String]) -> void:
+## Compares the built node with the one loaded from a scene file: class, name, children by name and
+## in order, the groups, and every stored property of either side, each difference added to `diffs`.
+## A control's position and size are not read: the anchors and offsets they follow from are.
+## `passed` holds the paths the names file passes over (path from the root -> 0), and is marked as
+## the comparison meets each: 1 passed over, 2 a difference was reported for it.
+static func compare(built: Node, loaded: Node, path: String, root: Node, diffs: Array[String], passed: Dictionary = {}) -> void:
 	if built.get_class() != loaded.get_class():
 		diffs.append("%s: class %s, file %s" % [path, built.get_class(), loaded.get_class()])
 		return
@@ -455,21 +497,74 @@ static func compare(built: Node, loaded: Node, path: String, root: Node, diffs: 
 	var groups_loaded := _groups(loaded)
 	if groups_built != groups_loaded:
 		diffs.append("%s: groups %s, file %s" % [path, str(groups_built), str(groups_loaded)])
-	var kept: Array[Node] = []
+	# Children are matched by name. A node both sides hold is compared to the bottom; one only a side
+	# holds is a difference named by its path, and the comparison goes on past it.
+	var here := relative_path(path)
+	var in_file := {}
+	for child in loaded.get_children():
+		in_file[String(child.name)] = child
+	var in_screen := {}
+	var both: Array[String] = []
 	for child in built.get_children():
-		if child.owner == root:
-			kept.append(child)
-	if kept.size() != loaded.get_child_count():
-		var built_names: Array[String] = []
-		for child in kept:
-			built_names.append(String(child.name))
-		var file_names: Array[String] = []
-		for child in loaded.get_children():
-			file_names.append(String(child.name))
-		diffs.append("%s: %d children built and saved %s, %d in the file %s" % [path, kept.size(), str(built_names), loaded.get_child_count(), str(file_names)])
-		return
-	for i in kept.size():
-		compare(kept[i], loaded.get_child(i), path + "/" + String(kept[i].name), root, diffs)
+		var child_name := String(child.name)
+		var rel := _join_path(here, child_name)
+		# Asked of every child the screen built, a skipped one too: it would meet the file's node of the
+		# same name once the scene is made.
+		if passed.has(rel):
+			passed[rel] = 2
+			diffs.append("%s/%s: the names file says only the file holds it, but the screen built it" % [path, child_name])
+		if child.owner != root:
+			continue
+		in_screen[child_name] = child
+		if in_file.has(child_name):
+			both.append(child_name)
+		else:
+			diffs.append("%s/%s: built and saved, not in the file" % [path, child_name])
+	var file_order: Array[String] = []
+	for child in loaded.get_children():
+		var child_name := String(child.name)
+		if in_screen.has(child_name):
+			file_order.append(child_name)
+			continue
+		var rel := _join_path(here, child_name)
+		if not passed.has(rel):
+			diffs.append("%s/%s: in the file, not built by the screen" % [path, child_name])
+		elif passed[rel] == 2:
+			continue
+		elif _hidden(child):
+			passed[rel] = 1
+		else:
+			passed[rel] = 2
+			diffs.append("%s/%s: passed over as not built, but it is shown in the file" % [path, child_name])
+	if file_order != both:
+		diffs.append("%s: children in the order %s, file %s" % [path, str(both), str(file_order)])
+	for child_name in both:
+		compare(in_screen[child_name], in_file[child_name], path + "/" + child_name, root, diffs, passed)
+
+
+## A node's path from the root by names, `Center/Content/NoticeLabel`, from the path the comparison
+## carries (which starts with the root's own name). The root is "".
+static func relative_path(path: String) -> String:
+	return path.substr(path.find("/") + 1) if "/" in path else ""
+
+
+static func _join_path(parent: String, child_name: String) -> String:
+	return child_name if parent == "" else parent + "/" + child_name
+
+
+## Whether a node the file holds is hidden there. A node with no `visible` is not hidden by anything.
+static func _hidden(node: Node) -> bool:
+	return "visible" in node and node.get("visible") == false
+
+
+## One difference for each `only in file` path the comparison never met: the file has no node there,
+## or its parent is one side's alone, so the line names nothing and would only go stale.
+static func unmet_passes(passed: Dictionary) -> Array[String]:
+	var found: Array[String] = []
+	for p in passed:
+		if passed[p] == 0:
+			found.append("only in file %s: the file holds no such node beside a node both hold" % p)
+	return found
 
 
 ## Every property either node stores, once. A theme override or a metadata entry is listed as stored

@@ -17,8 +17,9 @@ extends Node
 ## picture's own frame slot (see below), so two pictures take seconds, not minutes. Use it to look at
 ## a screen while it is being moved. A picture whose shader moves (the map's water, the shaft) reads
 ## the engine's frame count, which is then not the full run's, so it may differ from a full run's by
-## a few pixels; every other picture is the same. A comparison that must read exactly 0 is a full run
-## against a full run. The run prints one line saying it was quick.
+## a few pixels; so may a picture of the story scene (`vn_scene` and its states), where the place
+## named over the panel fades in; every other picture is the same. A comparison that must read
+## exactly 0 is a full run against a full run. The run prints one line saying it was quick.
 ## Each picture is written twice, as `<name>_1920x1080.png` and `<name>_1280x720.png`. The game lays
 ## out in a virtual 1920x1080 stretched to its window (project.godot: 1920x1080, canvas_items), so the
 ## 1280x720 picture is a SubViewport of 1280x720 whose `size_2d_override` is 1920x1080 with
@@ -47,6 +48,7 @@ extends Node
 ## tools/layout_pack.gd borrows this script (`--state=<picture id>`): it makes one of these and calls
 ## `lend` before adding it to the tree, then puts the run in a picture's state with `_reset_world`
 ## and `_prepare` and finishes the screen with `_use`, so a screen is packed in the state it is drawn in.
+## It also calls `_host_window`, so a screen it writes or checks is built in the window the pictures are.
 
 ## The screens drawn: id (`<screen>[_<state>]`), scene, how many frames to hold after the screen
 ## enters the tree, and what the picture is of. `kind` "screen" is a scene drawn whole; "overlay" is

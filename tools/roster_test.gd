@@ -171,6 +171,7 @@ func _ready() -> void:
 	_test_relic_reward_fills_its_file()
 	_test_crown_fills_its_file()
 	_test_layout_pack_compare()
+	_test_layout_pack_matches_by_name()
 	_test_layout_pack_escapes_line_breaks()
 	_test_scenes_hold_no_raw_line_break()
 	_test_layout_pack_states_are_the_proofs()
@@ -3655,6 +3656,153 @@ func _test_layout_pack_compare() -> void:
 		place.size() == 1 and place[0].begins_with("Screen/Piece.position"))
 	placed.free()
 	moved.free()
+
+
+## A small tree of labels for the comparison by name: each path is a node (`Center/Content/Notice`
+## makes its parents as plain controls), a label's text is its name unless `texts` gives another, and
+## a path in `hidden` is not visible. Every node is owned by the root, so the helper reads it as kept.
+func _name_tree(paths: Array, texts := {}, hidden := []) -> Control:
+	var root := Control.new()
+	root.name = "Screen"
+	for path in paths:
+		var parent: Node = root
+		var parts := String(path).split("/")
+		for i in parts.size():
+			var part := parts[i]
+			var next := parent.get_node_or_null(part)
+			if next == null:
+				next = Label.new() if i == parts.size() - 1 else Control.new()
+				next.name = part
+				parent.add_child(next)
+				next.owner = root
+				if next is Label:
+					next.text = texts.get(path, part)
+			parent = next
+		if path in hidden:
+			parent.visible = false
+	return root
+
+
+## The helper's comparison matches a node's children by name: a difference below a sibling that comes
+## after a missing one is still reported, a node only one side holds is named by its path, the nodes
+## both hold must keep one order, and a line in the names file passes over a node only the file holds
+## when the file hides it, and is itself a difference when it would hide a fault or has gone stale.
+func _test_layout_pack_matches_by_name() -> void:
+	var pack: GDScript = load("res://tools/layout_pack.gd")
+	var built := _name_tree(["A", "B", "C"])
+	var loaded := _name_tree(["A", "C"], {"A": "changed", "C": "other"})
+	var diffs: Array[String] = []
+	pack.compare(built, loaded, "Screen", built, diffs)
+	_check("a missing child does not hide the differences of the siblings after it (%s)" % str(diffs),
+		diffs.size() == 3 and diffs[0].begins_with("Screen/B:") and diffs[1].begins_with("Screen/A.text")
+		and diffs[2].begins_with("Screen/C.text"))
+	built.free()
+	loaded.free()
+
+	built = _name_tree(["A"])
+	loaded = _name_tree(["A", "B"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs)
+	_check("a child only the file holds is named by its path (%s)" % str(diffs),
+		diffs.size() == 1 and diffs[0].begins_with("Screen/B:"))
+	built.free()
+	loaded.free()
+
+	built = _name_tree(["A", "B"])
+	loaded = _name_tree(["B", "A"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs)
+	_check("the same children in another order is a difference (%s)" % str(diffs),
+		diffs.size() == 1 and "order" in diffs[0])
+	built.free()
+	loaded.free()
+
+	# Passed over: the node the file holds and the run does not build.
+	var passed := {"Center/Content/Notice": 0}
+	built = _name_tree(["Center/Content/Title"])
+	loaded = _name_tree(["Center/Content/Title", "Center/Content/Notice"], {}, ["Center/Content/Notice"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs, passed)
+	diffs.append_array(pack.unmet_passes(passed))
+	_check("a node the file hides and the names file passes over leaves no difference (%s)" % str(diffs),
+		diffs.is_empty() and passed["Center/Content/Notice"] == 1)
+	built.free()
+	loaded.free()
+
+	passed = {"Center/Content/Notice": 0}
+	built = _name_tree(["Center/Content/Title"])
+	loaded = _name_tree(["Center/Content/Title", "Center/Content/Notice"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs, passed)
+	diffs.append_array(pack.unmet_passes(passed))
+	_check("a passed-over node the file shows is a difference (%s)" % str(diffs),
+		diffs.size() == 1 and "shown" in diffs[0] and diffs[0].begins_with("Screen/Center/Content/Notice:"))
+	built.free()
+	loaded.free()
+
+	passed = {"Center/Content/Gone": 0}
+	built = _name_tree(["Center/Content/Title"])
+	loaded = _name_tree(["Center/Content/Title"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs, passed)
+	diffs.append_array(pack.unmet_passes(passed))
+	_check("a passed-over path the file has no node for is a difference (%s)" % str(diffs),
+		diffs.size() == 1 and diffs[0].begins_with("only in file Center/Content/Gone"))
+	built.free()
+	loaded.free()
+
+	passed = {"Center/Content/Title": 0}
+	built = _name_tree(["Center/Content/Title"])
+	loaded = _name_tree(["Center/Content/Title"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs, passed)
+	diffs.append_array(pack.unmet_passes(passed))
+	_check("a passed-over node the screen built is a difference (%s)" % str(diffs),
+		diffs.size() == 1 and "built it" in diffs[0])
+	built.free()
+	loaded.free()
+
+	# A node the screen built and the names file leaves to the code has no owner, and still counts as built.
+	passed = {"Center/Notice": 0}
+	built = _name_tree(["Center/Title", "Center/Notice"])
+	built.get_node("Center/Notice").owner = null
+	loaded = _name_tree(["Center/Title", "Center/Notice"], {}, ["Center/Notice"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs, passed)
+	diffs.append_array(pack.unmet_passes(passed))
+	_check("a passed-over node the screen built and left to the code is a difference (%s)" % str(diffs),
+		diffs.size() == 1 and "built it" in diffs[0])
+	built.free()
+	loaded.free()
+
+	# Everything under a passed-over node is passed over with it, and a node the screen did not build
+	# that the names file does not pass over is named even when it is hidden.
+	passed = {"Center/Notice": 0}
+	built = _name_tree(["Center/Title"])
+	loaded = _name_tree(["Center/Title", "Center/Notice", "Center/Notice/Inner", "Center/Other"], {}, ["Center/Notice", "Center/Other"])
+	diffs = []
+	pack.compare(built, loaded, "Screen", built, diffs, passed)
+	diffs.append_array(pack.unmet_passes(passed))
+	_check("what lies under a passed-over node is passed over, and a hidden node not named is a difference (%s)" % str(diffs),
+		diffs.size() == 1 and diffs[0].begins_with("Screen/Center/Other:"))
+	built.free()
+	loaded.free()
+
+	_check("a node's path from the root is read off the path the comparison carries",
+		pack.relative_path("Screen") == "" and pack.relative_path("Screen/A/B") == "A/B")
+
+	# The names file's line is not a child-index path, and is kept apart from the names.
+	var names_path := "user://layout_pack_names_test.txt"
+	var names_file := FileAccess.open(names_path, FileAccess.WRITE)
+	names_file.store_string("0 = Background\nonly in file = Center/Content/NoticeLabel  # hidden in the file\n1-3 = skip\n")
+	names_file.close()
+	var helper: Node = pack.new()
+	var read: bool = helper._read_names(names_path)
+	DirAccess.remove_absolute(names_path)
+	_check("a names-file line `only in file` is read as a passed-over path, not as a node's name or a skip",
+		read and helper._passed == {"Center/Content/NoticeLabel": 0} and helper._names == {"0": "Background"}
+		and helper._skips == [["", 1, 3]])
+	helper.free()
 
 
 ## A scene text with one node whose text holds a line break, an escaped quote and an escaped
