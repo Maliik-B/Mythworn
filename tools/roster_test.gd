@@ -145,6 +145,7 @@ func _ready() -> void:
 	_test_scene_scripts_compile()
 	_test_screen_proof()
 	await _test_layout_in_scene_files()
+	_test_act_transition_bodies()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3012,6 +3013,13 @@ const LAYOUT_IN_SCENE := [
 		"named": ["Background", "Vignette", "Center", "Center/Content", "Center/Content/Title",
 		"Center/Content/Flavor", "Center/Content/FlavorGap", "Center/Content/Panel", "Center/Content/Panel/Rows",
 		"Center/Content/ButtonGap", "Center/Content/TryButton"]},
+	{"scene": "res://scenes/act/act_transition_scene.tscn", "added": 28, "after": "Vignette", "before": "Margin", "act": 2,
+		"rows": {"holder": "Margin/ActBody/ActPanel/ActRows", "least": 4},
+		"named": ["Background", "Vignette", "Margin", "Margin/ActBody", "Margin/ActBody/ActTitle",
+		"Margin/ActBody/ActText", "Margin/ActBody/ActPanel", "Margin/ActBody/ActPanel/ActRows",
+		"Margin/ActBody/NextActButton", "Margin/VictoryBody", "Margin/VictoryBody/VictoryTitle",
+		"Margin/VictoryBody/VictoryText", "Margin/VictoryBody/VictoryPanel",
+		"Margin/VictoryBody/VictoryPanel/VictoryRows", "Margin/VictoryBody/NewRunButton"]},
 ]
 
 
@@ -3033,6 +3041,9 @@ func _test_layout_in_scene_files() -> void:
 				held[node_path] = node
 		_check("%s holds its named nodes before it enters the tree (missing: %s)" % [path, str(absent)],
 			absent.is_empty())
+		var saved_act := RunManager.current_act
+		if entry.has("act"):
+			RunManager.current_act = entry["act"]
 		var count_before := scene.get_child_count()
 		var rows_holder: Node = scene.get_node(entry["rows"]["holder"]) if entry.has("rows") else null
 		var rows_before: int = rows_holder.get_child_count() if rows_holder != null else 0
@@ -3057,6 +3068,7 @@ func _test_layout_in_scene_files() -> void:
 				rows_before == 0 and rows_made >= entry["rows"]["least"] and all_rows)
 		get_tree().root.remove_child(scene)
 		scene.free()
+		RunManager.current_act = saved_act
 
 	var old_path := ProfileManager.path
 	var old_shake := ProfileManager.screen_shake
@@ -3082,6 +3094,45 @@ func _test_layout_in_scene_files() -> void:
 	DirAccess.remove_absolute(PROFILE_TEST_PATH)
 	_check("the settings screen opens showing the profile and writes nothing, and a toggle writes it",
 		shows and not written and written_on_change)
+
+
+## The act transition has two bodies in its scene file, an act done and the run won, and shows the one
+## that applies. In the first act of Camelot it shows neither: it asks for the demo's end and builds
+## nothing, so the layout the file holds stays hidden while the fade runs.
+func _test_act_transition_bodies() -> void:
+	var saved_act := RunManager.current_act
+	var saved_realm := RunManager.current_realm_id
+	RunManager.current_realm_id = &"camelot"
+	var path := "res://scenes/act/act_transition_scene.tscn"
+	RunManager.current_act = 2
+	var done: Control = load(path).instantiate()
+	get_tree().root.add_child(done)
+	_check("an act done shows its own body, its title and its button, and not the victory",
+		done._act_body.visible and not done._victory_body.visible and done._act_title.text == "Act 2 Complete"
+		and done._next_act_button.text == "Enter Act 3" and done._act_rows.get_child_count() >= 4
+		and done._victory_rows.get_child_count() == 0)
+	done.free()
+	RunManager.current_act = RunManager.MAX_ACTS
+	var won: Control = load(path).instantiate()
+	get_tree().root.add_child(won)
+	_check("the last act shows the victory body, its title clear as it begins to fade in, and not the act's",
+		won._victory_body.visible and not won._act_body.visible and won._victory_title.modulate.a == 0.0
+		and won._victory_rows.get_child_count() >= 4 and won._act_rows.get_child_count() == 0)
+	won.free()
+	_hold_scene_change()
+	RunManager.current_act = 1
+	var first: Control = load(path).instantiate()
+	var parts := first.get_child_count()
+	get_tree().root.add_child(first)
+	var shown := first.visible
+	for node in first.find_children("*", "CanvasItem", true, false):
+		shown = shown or node.is_visible_in_tree()
+	_check("in the first act of Camelot the screen shows nothing and builds nothing while it hands on to the demo's end",
+		not shown and first.get_child_count() == parts)
+	_hold_scene_change()
+	first.free()
+	RunManager.current_act = saved_act
+	RunManager.current_realm_id = saved_realm
 
 
 ## A small tree the packing helper's comparison is tried on: a root, a label with a font size override

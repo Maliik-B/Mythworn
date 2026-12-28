@@ -1,10 +1,23 @@
 extends Control
 ## Shown after a boss is defeated.
 ## If more acts remain, advances to the next act. Otherwise shows run victory.
+## The layout is in the scene file, one body for an act done and one for the run won, and the one
+## that does not apply is hidden; the motes and the summary rows are made here.
 
 var is_final_act: bool
 var _particles: Array[ColorRect] = []
 var _time := 0.0
+
+@onready var _vignette: ColorRect = %Vignette
+@onready var _act_body: VBoxContainer = $Margin/ActBody
+@onready var _act_title: Label = %ActTitle
+@onready var _act_text: Label = %ActText
+@onready var _act_rows: VBoxContainer = %ActRows
+@onready var _next_act_button: Button = %NextActButton
+@onready var _victory_body: VBoxContainer = $Margin/VictoryBody
+@onready var _victory_title: Label = %VictoryTitle
+@onready var _victory_rows: VBoxContainer = %VictoryRows
+@onready var _new_run_button: Button = %NewRunButton
 
 
 func _ready() -> void:
@@ -15,67 +28,30 @@ func _ready() -> void:
 	# (including the people's-champion award below). Acts 2-3 + the final-victory path are
 	# untouched; they need current_act >= 2 / >= MAX_ACTS, which never matches this guard.
 	if RunManager.current_act == 1 and RunManager.current_realm_id == &"camelot":
+		# Nothing of the layout shows while the fade to the demo's end runs.
+		hide()
 		SceneTransition.change_scene("res://scenes/demo/demo_end_scene.tscn")
 		return
 	is_final_act = RunManager.current_act >= RunManager.MAX_ACTS
 	# (The Act-1 Camelot people's-champion award moved to demo_end_scene, which now owns that
 	# wrap-up; the demo gate above returns before this point for Act-1 Camelot.)
-	_build_ui()
+
+	# Rising golden particles (behind text)
+	_spawn_particles()
+
+	_act_body.visible = not is_final_act
+	_victory_body.visible = is_final_act
 	if is_final_act:
+		_build_victory()
 		AudioManager.play_music("victory")
 	else:
+		_build_act_complete()
 		AudioManager.stop_music()
 
 
 func _process(delta: float) -> void:
 	_time += delta
 	_update_particles(delta)
-
-
-func _build_ui() -> void:
-	var bg = ColorRect.new()
-	bg.color = Color(0.07, 0.06, 0.15)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-
-	# Vignette
-	var vignette = ColorRect.new()
-	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
-	var mat = ShaderMaterial.new()
-	var shader = Shader.new()
-	shader.code = """
-shader_type canvas_item;
-void fragment() {
-	vec2 uv = UV - 0.5;
-	float dist = length(uv) * 1.4;
-	float vig = smoothstep(0.25, 1.0, dist);
-	COLOR = vec4(0.0, 0.0, 0.0, vig * 0.6);
-}
-"""
-	mat.shader = shader
-	vignette.material = mat
-	add_child(vignette)
-
-	# Rising golden particles (behind text)
-	_spawn_particles()
-
-	var margin = MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.add_theme_constant_override("margin_left", 80)
-	margin.add_theme_constant_override("margin_right", 80)
-	margin.add_theme_constant_override("margin_top", 80)
-	margin.add_theme_constant_override("margin_bottom", 80)
-	add_child(margin)
-
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 24)
-	margin.add_child(vbox)
-
-	if is_final_act:
-		_build_victory(vbox)
-	else:
-		_build_act_complete(vbox)
 
 
 ## The between-acts beat. A keeper's place in a realm is a loan: when the work is done,
@@ -137,89 +113,29 @@ func _waystation_text() -> String:
 	return tail if vignette == "" else vignette + "\n\n" + tail
 
 
-func _build_act_complete(vbox: VBoxContainer) -> void:
-	var title = Label.new()
-	title.text = "Act %d Complete" % RunManager.current_act
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 42)
-	title.add_theme_color_override("font_color", Color(0.95, 0.85, 0.3))
-	vbox.add_child(title)
-
-	var desc = Label.new()
-	desc.text = _waystation_text()
-	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desc.autowrap_mode = TextServer.AUTOWRAP_WORD
-	desc.custom_minimum_size = Vector2(900, 0)
-	desc.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	desc.add_theme_font_size_override("font_size", 18)
-	desc.add_theme_color_override("font_color", Color(0.78, 0.76, 0.68))
-	vbox.add_child(desc)
-
-	# Stats summary
-	_build_stats_summary(vbox)
-
-	var next_btn = Button.new()
-	next_btn.text = "Enter Act %d" % (RunManager.current_act + 1)
-	next_btn.custom_minimum_size = Vector2(260, 60)
-	next_btn.add_theme_font_size_override("font_size", 22)
-	next_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	next_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	next_btn.pressed.connect(_on_next_act)
-	vbox.add_child(next_btn)
+func _build_act_complete() -> void:
+	_act_title.text = "Act %d Complete" % RunManager.current_act
+	_act_text.text = _waystation_text()
+	_build_stats_summary(_act_rows)
+	_next_act_button.text = "Enter Act %d" % (RunManager.current_act + 1)
+	_next_act_button.pressed.connect(_on_next_act)
 
 
-func _build_victory(vbox: VBoxContainer) -> void:
-	var title = Label.new()
-	title.text = "Victory!"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 58)
-	title.add_theme_color_override("font_color", Color(0.95, 0.85, 0.2))
-	title.modulate.a = 0.0
-	title.scale = Vector2(0.5, 0.5)
-	title.pivot_offset = Vector2(960, 29)
-	vbox.add_child(title)
+func _build_victory() -> void:
+	_victory_title.modulate.a = 0.0
+	_victory_title.scale = Vector2(0.5, 0.5)
+	_victory_title.pivot_offset = Vector2(960, 29)
 
 	var t = create_tween().set_parallel(true)
-	t.tween_property(title, "modulate:a", 1.0, 0.8)
-	t.tween_property(title, "scale", Vector2.ONE, 0.6).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+	t.tween_property(_victory_title, "modulate:a", 1.0, 0.8)
+	t.tween_property(_victory_title, "scale", Vector2.ONE, 0.6).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
 
-	var desc = Label.new()
-	desc.text = "You have conquered the realm. Your fable is complete."
-	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desc.add_theme_font_size_override("font_size", 22)
-	desc.add_theme_color_override("font_color", Color(0.8, 0.75, 0.6))
-	vbox.add_child(desc)
-
-	# Stats summary
-	_build_stats_summary(vbox)
-
-	var restart_btn = Button.new()
-	restart_btn.text = "New Run"
-	restart_btn.custom_minimum_size = Vector2(220, 60)
-	restart_btn.add_theme_font_size_override("font_size", 22)
-	restart_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	restart_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	restart_btn.pressed.connect(_on_new_run)
-	vbox.add_child(restart_btn)
+	_build_stats_summary(_victory_rows)
+	_new_run_button.pressed.connect(_on_new_run)
 
 
-func _build_stats_summary(vbox: VBoxContainer) -> void:
-	var panel = PanelContainer.new()
-	var style = StyleBoxFlat.new()
-	style.bg_color = Color(0.12, 0.1, 0.18, 0.8)
-	style.set_corner_radius_all(8)
-	style.content_margin_left = 30
-	style.content_margin_right = 30
-	style.content_margin_top = 16
-	style.content_margin_bottom = 16
-	panel.add_theme_stylebox_override("panel", style)
-	panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	vbox.add_child(panel)
-
-	var stats_vbox = VBoxContainer.new()
-	stats_vbox.add_theme_constant_override("separation", 8)
-	panel.add_child(stats_vbox)
-
+## The summary rows, one per figure of the run, in the body's row holder.
+func _build_stats_summary(stats_vbox: VBoxContainer) -> void:
 	_add_stat_line(stats_vbox, "HP", "%d / %d" % [RunManager.current_hp, RunManager.max_hp],
 		Color(0.9, 0.3, 0.3))
 	_add_stat_line(stats_vbox, "Gold", str(RunManager.gold),
@@ -262,6 +178,8 @@ func _add_stat_line(parent: VBoxContainer, label: String, value: String,
 	hbox.add_child(val)
 
 
+## The motes roll from the engine's generator, so they are made here. They sit just above the
+## vignette, behind the text.
 func _spawn_particles() -> void:
 	for i in 28:
 		var p = ColorRect.new()
@@ -277,6 +195,7 @@ func _spawn_particles() -> void:
 		p.set_meta("vel_y", randf_range(-15, -5))
 		p.set_meta("phase", randf_range(0, TAU))
 		add_child(p)
+		move_child(p, _vignette.get_index() + 1 + i)
 		_particles.append(p)
 
 

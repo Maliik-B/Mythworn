@@ -1,6 +1,31 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scenes/act/act_transition_scene.gd" id="1_script"]
+
+[sub_resource type="Shader" id="Shader_5oa40"]
+code = "
+shader_type canvas_item;
+void fragment() {
+	vec2 uv = UV - 0.5;
+	float dist = length(uv) * 1.4;
+	float vig = smoothstep(0.25, 1.0, dist);
+	COLOR = vec4(0.0, 0.0, 0.0, vig * 0.6);
+}
+"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_vuyo0"]
+shader = SubResource("Shader_5oa40")
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_i0oi4"]
+content_margin_left = 30.0
+content_margin_top = 16.0
+content_margin_right = 30.0
+content_margin_bottom = 16.0
+bg_color = Color(0.12, 0.1, 0.18, 0.8)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
 
 [node name="ActTransitionScene" type="Control"]
 layout_mode = 3
@@ -10,3 +35,111 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_script")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
+color = Color(0.07, 0.06, 0.15, 1)
+
+[node name="Vignette" type="ColorRect" parent="."]
+unique_name_in_owner = true
+material = SubResource("ShaderMaterial_vuyo0")
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 1
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme_override_constants/margin_left = 80
+theme_override_constants/margin_top = 80
+theme_override_constants/margin_right = 80
+theme_override_constants/margin_bottom = 80
+
+[node name="ActBody" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+theme_override_constants/separation = 24
+alignment = 1
+
+[node name="ActTitle" type="Label" parent="Margin/ActBody"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.85, 0.3, 1)
+theme_override_font_sizes/font_size = 42
+text = "Act 2 Complete"
+horizontal_alignment = 1
+
+[node name="ActText" type="Label" parent="Margin/ActBody"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(900, 0)
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_colors/font_color = Color(0.78, 0.76, 0.68, 1)
+theme_override_font_sizes/font_size = 18
+text = "You make your report: the work in the realm is done. This is how it ends for a keeper, every time. Your place was only ever a loan, and a double steps into your outline to keep the story warm once your part is played.
+
+F.A.B.L.E. holds the boundary here at the Waystation. They do not hold the time. Whatever passes while you wait, they cannot account for it. When the way opens, you step back into a realm that has gone on without you."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="ActPanel" type="PanelContainer" parent="Margin/ActBody"]
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_styles/panel = SubResource("StyleBoxFlat_i0oi4")
+
+[node name="ActRows" type="VBoxContainer" parent="Margin/ActBody/ActPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="NextActButton" type="Button" parent="Margin/ActBody"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(260, 60)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 22
+text = "Enter Act 3"
+
+[node name="VictoryBody" type="VBoxContainer" parent="Margin"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 24
+alignment = 1
+
+[node name="VictoryTitle" type="Label" parent="Margin/VictoryBody"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.85, 0.2, 1)
+theme_override_font_sizes/font_size = 58
+text = "Victory!"
+horizontal_alignment = 1
+
+[node name="VictoryText" type="Label" parent="Margin/VictoryBody"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.8, 0.75, 0.6, 1)
+theme_override_font_sizes/font_size = 22
+text = "You have conquered the realm. Your fable is complete."
+horizontal_alignment = 1
+
+[node name="VictoryPanel" type="PanelContainer" parent="Margin/VictoryBody"]
+layout_mode = 2
+size_flags_horizontal = 4
+theme_override_styles/panel = SubResource("StyleBoxFlat_i0oi4")
+
+[node name="VictoryRows" type="VBoxContainer" parent="Margin/VictoryBody/VictoryPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="NewRunButton" type="Button" parent="Margin/VictoryBody"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(220, 60)
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_default_cursor_shape = 2
+theme_override_font_sizes/font_size = 22
+text = "New Run"
