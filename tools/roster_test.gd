@@ -154,6 +154,7 @@ func _ready() -> void:
 	_test_end_screen_pieces()
 	_test_act_one_titles()
 	_test_crown_is_offered()
+	_test_card_reward_fills_its_file()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3034,6 +3035,11 @@ const LAYOUT_IN_SCENE := [
 		"Margin/Content/Summary", "Margin/Content/Summary/Rows", "Margin/Content/FollowHeader",
 		"Margin/Content/FollowRow", "Margin/Content/FollowRow/SiteButton", "Margin/Content/FollowRow/DiscordButton",
 		"Margin/Content/NavRow", "Margin/Content/NavRow/PlayAgainButton", "Margin/Content/NavRow/TitleButton"]},
+	{"scene": "res://scenes/reward/card_reward_scene.tscn", "added": 0, "after": "", "before": "",
+		"named": ["Background", "Vignette", "Margin", "Margin/Column", "Margin/Column/Title",
+		"Margin/Column/GoldLine", "Margin/Column/Subtitle", "Margin/Column/CardRow", "Margin/Column/SkipButton",
+		"Margin/Column/Foot", "Margin/Column/Foot/DeckLabel", "Margin/Column/Foot/HpLabel",
+		"Margin/Column/Foot/GoldTotalLabel"]},
 ]
 
 
@@ -3262,6 +3268,38 @@ func _test_crown_is_offered() -> void:
 	RunManager.current_realm_id = saved_realm
 	_check("the crown is offered in Camelot with Excalibur in hand, not without it, and not in another realm",
 		camelot_sword and not camelot_bare and not other_sword and not other_bare)
+
+
+## The card reward keeps its layout in its scene file and fills in only what the run decides: the card
+## row is empty in the file and holds one face per card offered once the screen is open, and the gold
+## line, which exists only when gold was paid, is in the file and shown only then.
+func _test_card_reward_fills_its_file() -> void:
+	print("-- The card reward --")
+	var card_path := "res://scenes/reward/card_reward_scene.tscn"
+	var card_file: Control = load(card_path).instantiate()
+	_check("the card row is empty in the card reward's scene file",
+		card_file.get_node("Margin/Column/CardRow").get_child_count() == 0)
+	card_file.free()
+
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 20261228)
+	RunManager.pending_gold_reward = 0
+	var paid_none: Control = load(card_path).instantiate()
+	get_tree().root.add_child(paid_none)
+	var none_row: Node = paid_none.get_node("Margin/Column/CardRow")
+	var none_line: Label = paid_none.get_node("Margin/Column/GoldLine")
+	var none_ok: bool = none_row.get_child_count() == 3 and not none_line.visible
+	paid_none.free()
+	RunManager.pending_gold_reward = 25
+	var paid: Control = load(card_path).instantiate()
+	get_tree().root.add_child(paid)
+	var paid_line: Label = paid.get_node("Margin/Column/GoldLine")
+	var paid_ok: bool = paid_line.visible and paid_line.text == "+25 Gold (Total: %d)" % RunManager.gold \
+		and paid.get_node("Margin/Column/Foot/GoldTotalLabel").text == "Gold: %d" % RunManager.gold \
+		and paid.get_node("Margin/Column/Foot/DeckLabel").text == "Deck: %d cards" % RunManager.current_deck.size() \
+		and paid.get_node("Margin/Column/CardRow").get_child_count() == paid.card_choices.size()
+	paid.free()
+	_check("the card reward shows its gold line only when gold was paid, and a face for each card offered",
+		none_ok and paid_ok)
 
 
 ## A run at the end of Camelot's first act with no title earned. The standing is written straight in,
