@@ -104,6 +104,7 @@ func _ready() -> void:
 	_test_dev_runs_save_apart()
 	_test_scene_argument_forms()
 	_test_pause_menu_settings()
+	_test_pause_menu_in_scene_file()
 	await _test_mute()
 	await _test_vn_setting_lines()
 	await _test_character_select_deck_count()
@@ -2386,6 +2387,77 @@ func _test_scene_argument_forms() -> void:
 		RunSave._scene_path(ProjectSettings.globalize_path(main)) == main)
 	_check("a scene argument that is a path relative to the project folder becomes its res:// path",
 		RunSave._scene_path("scenes/splash/splash_scene.tscn") == main)
+
+
+## The pause menu's layout is its scene file. Made and not yet in the tree, the file already holds the
+## named nodes; entering the tree adds none, shows the first page and hides the other three; each of its
+## buttons has a handler once it is in; and its start values are set with no signal, so a menu made
+## on a profile writes nothing.
+func _test_pause_menu_in_scene_file() -> void:
+	var path := "res://scripts/autoloads/pause_menu.tscn"
+	var menu: CanvasLayer = load(path).instantiate()
+	var held: Array[String] = ["Overlay", "Center", "Center/Panel", "Center/Panel/Rows", "Center/Panel/Rows/Title",
+		"Center/Panel/Rows/MainButtons", "Center/Panel/Rows/MainButtons/ResumeButton",
+		"Center/Panel/Rows/MainButtons/SettingsButton", "Center/Panel/Rows/MainButtons/SaveQuitButton",
+		"Center/Panel/Rows/MainButtons/AbandonButton", "Center/Panel/Rows/MainButtons/QuitButton",
+		"Center/Panel/Rows/ConfirmBox/ConfirmMessage", "Center/Panel/Rows/ConfirmBox/ConfirmRow/ConfirmAbandonButton",
+		"Center/Panel/Rows/ConfirmBox/ConfirmRow/ConfirmCancelButton",
+		"Center/Panel/Rows/SaveFailedBox/SaveFailedMessage", "Center/Panel/Rows/SaveFailedBox/SaveFailedReason",
+		"Center/Panel/Rows/SaveFailedBox/SaveFailedAfter",
+		"Center/Panel/Rows/SaveFailedBox/SaveFailedRow/QuitAnywayButton",
+		"Center/Panel/Rows/SaveFailedBox/SaveFailedRow/SaveFailedBackButton",
+		"Center/Panel/Rows/SettingsBox/MusicRow/MusicSlider", "Center/Panel/Rows/SettingsBox/SfxRow/SfxSlider",
+		"Center/Panel/Rows/SettingsBox/MuteRow/MuteLabel", "Center/Panel/Rows/SettingsBox/MuteRow/MuteCheck",
+		"Center/Panel/Rows/SettingsBox/FullscreenRow/FullscreenCheck",
+		"Center/Panel/Rows/SettingsBox/ShakeRow/ShakeCheck", "Center/Panel/Rows/SettingsBox/SettingsBackButton"]
+	var absent: Array[String] = []
+	for node_path in held:
+		if menu.get_node_or_null(node_path) == null:
+			absent.append(node_path)
+	_check("the pause menu's scene file holds its named nodes before it enters the tree (missing: %s)" % str(absent),
+		absent.is_empty())
+	var rows := "Center/Panel/Rows/"
+	var in_file := {"main": menu.get_node(rows + "MainButtons").visible, "confirm": menu.get_node(rows + "ConfirmBox").visible,
+		"failed": menu.get_node(rows + "SaveFailedBox").visible, "settings": menu.get_node(rows + "SettingsBox").visible,
+		"overlay": menu.get_node("Overlay").visible, "panel": menu.get_node("Center/Panel").visible}
+	_check("the file shows the menu and its first page, and hides the question, the failed save and the settings",
+		in_file["main"] and in_file["overlay"] and in_file["panel"]
+		and not in_file["confirm"] and not in_file["failed"] and not in_file["settings"])
+	_check("the file holds the menu on layer 99 and always processing, and a quit button a page in a browser hides",
+		menu.layer == 99 and menu.process_mode == Node.PROCESS_MODE_ALWAYS
+		and menu.get_node(rows + "MainButtons/QuitButton").visible)
+	var count_before := menu.find_children("*", "", true, false).size()
+	var old_path := ProfileManager.path
+	ProfileManager.path = PROFILE_TEST_PATH
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
+	get_tree().root.add_child(menu)
+	var written := FileAccess.file_exists(PROFILE_TEST_PATH)
+	ProfileManager.path = old_path
+	_check("entering the tree adds no node to the pause menu and writes nothing to the profile",
+		menu.find_children("*", "", true, false).size() == count_before and not written)
+	_check("a pause menu that has entered the tree is hidden, on its first page",
+		not menu._overlay.visible and not menu._panel.visible and menu._main_buttons_container.visible
+		and not menu._confirm_container.visible and not menu._save_failed_container.visible
+		and not menu._settings_container.visible)
+	var unhandled: Array[String] = []
+	for node in menu.find_children("*", "BaseButton", true, false):
+		var button: BaseButton = node
+		var handled := button.toggled.get_connections().size() if button is CheckButton else button.pressed.get_connections().size()
+		if handled == 0:
+			unhandled.append(String(button.name))
+	for node in menu.find_children("*", "Range", true, false):
+		if node.value_changed.get_connections().is_empty():
+			unhandled.append(String(node.name))
+	_check("every button, toggle and slider in the pause menu has a handler once it is in the tree (without: %s)" % str(unhandled),
+		unhandled.is_empty())
+	_check("the pause menu says its failed save in the three lines it always did, and its mute with the key",
+		menu._save_failed_msg.text + " " + menu._save_failed_after.text == PauseMenu.SAVE_FAILED_LINE
+		and menu._save_failed_reason.text == "" and menu._mute_label.text == PauseMenu.mute_label())
+	_check("the pause menu's panel scales from about its middle",
+		menu._panel.pivot_offset == Vector2(230, 200))
+	get_tree().root.remove_child(menu)
+	menu.free()
+	DirAccess.remove_absolute(PROFILE_TEST_PATH)
 
 
 ## The pause menu's four settings controls are the game's settings: each handler changes the profile's value

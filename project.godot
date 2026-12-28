@@ -26,7 +26,7 @@ RunManager="*res://scripts/autoloads/run_manager.gd"
 AudioManager="*res://scripts/autoloads/audio_manager.gd"
 SceneTransition="*res://scripts/autoloads/scene_transition.gd"
 TitleEarnedPopup="*res://scripts/autoloads/title_earned_popup.gd"
-PauseMenu="*res://scripts/autoloads/pause_menu.gd"
+PauseMenu="*res://scripts/autoloads/pause_menu.tscn"
 ProfileManager="*res://scripts/autoloads/profile_manager.gd"
 
 [display]

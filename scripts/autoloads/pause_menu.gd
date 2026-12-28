@@ -2,7 +2,9 @@ extends CanvasLayer
 ## Pause menu autoload: ESC to toggle from any gameplay scene.
 ## Includes inline settings (volume sliders, mute, fullscreen, screen shake). M mutes and unmutes
 ## all sound from any scene.
-## Process mode is ALWAYS so it works while the tree is paused.
+## Process mode is ALWAYS so it works while the tree is paused. Its layout is pause_menu.tscn, which
+## the project loads as the autoload; its layer, 99, sits below SceneTransition (100) and above
+## everything else.
 
 # Scenes where ESC should NOT open the pause menu
 const EXCLUDED_SCENES: PackedStringArray = [
@@ -20,32 +22,77 @@ const MUTE_KEY := KEY_M
 const SAVE_FAILED_LINE := "Your run could not be saved. If you quit now, Continue will start from your last save."
 
 var _visible := false
-var _overlay: ColorRect
-var _panel: PanelContainer
-var _abandon_btn: Button
-var _save_quit_btn: Button
-var _confirm_msg: Label
+## The dark veil over the game. It stops clicks, so nothing underneath is pressed while the menu is up.
+@onready var _overlay: ColorRect = %Overlay
+## Centred by the container around it. Its pivot is set in `_ready` (about its middle), which the scale
+## animation grows it from.
+@onready var _panel: PanelContainer = %Panel
+@onready var _resume_btn: Button = %ResumeButton
+@onready var _settings_btn: Button = %SettingsButton
+@onready var _abandon_btn: Button = %AbandonButton
+@onready var _save_quit_btn: Button = %SaveQuitButton
+## A page in a browser has no desktop to quit to, and quit() there does nothing, so it has no button.
+@onready var _quit_btn: Button = %QuitButton
+@onready var _confirm_msg: Label = %ConfirmMessage
+@onready var _confirm_abandon_btn: Button = %ConfirmAbandonButton
+@onready var _confirm_cancel_btn: Button = %ConfirmCancelButton
 ## Shown in place of the buttons when Save and Quit's own save fails: quit anyway, or go back.
-var _save_failed_container: VBoxContainer
-var _save_failed_msg: Label
-var _save_failed_reason: Label
-var _save_failed_after: Label
-var _confirm_container: VBoxContainer
-var _settings_container: VBoxContainer
-var _main_buttons_container: VBoxContainer
-var _music_slider: HSlider
-var _sfx_slider: HSlider
-var _mute_check: CheckButton
-var _fullscreen_check: CheckButton
-var _shake_check: CheckButton
+@onready var _save_failed_container: VBoxContainer = %SaveFailedBox
+## What happened, then why, then what quitting means: the reason sits under the first sentence.
+@onready var _save_failed_msg: Label = %SaveFailedMessage
+@onready var _save_failed_reason: Label = %SaveFailedReason
+@onready var _save_failed_after: Label = %SaveFailedAfter
+@onready var _quit_anyway_btn: Button = %QuitAnywayButton
+@onready var _save_failed_back_btn: Button = %SaveFailedBackButton
+@onready var _confirm_container: VBoxContainer = %ConfirmBox
+@onready var _settings_container: VBoxContainer = %SettingsBox
+@onready var _main_buttons_container: VBoxContainer = %MainButtons
+@onready var _music_slider: HSlider = %MusicSlider
+@onready var _sfx_slider: HSlider = %SfxSlider
+@onready var _mute_label: Label = %MuteLabel
+## Mutes all sound at once, the sliders above it keeping their values.
+@onready var _mute_check: CheckButton = %MuteCheck
+@onready var _fullscreen_check: CheckButton = %FullscreenCheck
+@onready var _shake_check: CheckButton = %ShakeCheck
+@onready var _settings_back_btn: Button = %SettingsBackButton
 var _showing_settings := false
 var _showing_confirm := false
 
 
 func _ready() -> void:
-	layer = 99 # Below SceneTransition (100) but above everything else
-	process_mode = Node.PROCESS_MODE_ALWAYS
-	_build_ui()
+	_panel.pivot_offset = Vector2(230, 200)
+	if OS.has_feature("web"):
+		_quit_btn.visible = false
+	# The words the file holds as a screen build gives them: the failed save's three lines, split at its
+	# first sentence, and the mute's label, which names its key. The reason is said when a save fails.
+	var said := SAVE_FAILED_LINE.split(". ", true, 1)
+	_save_failed_msg.text = said[0] + "."
+	_save_failed_after.text = said[1]
+	_mute_label.text = mute_label()
+	# The four controls start from the profile; it may not be read yet at this point, and
+	# _show_settings refreshes them each time the panel opens. They are set before anything is
+	# connected, and with no signal, so nothing is written on startup.
+	_music_slider.set_value_no_signal(ProfileManager.music_volume)
+	_sfx_slider.set_value_no_signal(ProfileManager.sfx_volume)
+	_mute_check.set_pressed_no_signal(ProfileManager.muted)
+	_fullscreen_check.set_pressed_no_signal(ProfileManager.fullscreen)
+	_shake_check.set_pressed_no_signal(ProfileManager.screen_shake)
+	_resume_btn.pressed.connect(_on_resume)
+	_settings_btn.pressed.connect(_on_settings)
+	_save_quit_btn.pressed.connect(_on_save_and_quit)
+	_abandon_btn.pressed.connect(_on_abandon)
+	_quit_btn.pressed.connect(_on_quit)
+	_confirm_abandon_btn.pressed.connect(_on_confirm_abandon)
+	_confirm_cancel_btn.pressed.connect(_on_cancel_abandon)
+	_quit_anyway_btn.pressed.connect(_on_quit_anyway)
+	_save_failed_back_btn.pressed.connect(_on_save_failed_back)
+	_music_slider.value_changed.connect(_on_music_volume_changed)
+	_sfx_slider.value_changed.connect(_on_sfx_volume_changed)
+	_mute_check.toggled.connect(_on_mute_toggled)
+	ProfileManager.muted_changed.connect(_on_muted_changed)
+	_fullscreen_check.toggled.connect(_on_fullscreen_toggled)
+	_shake_check.toggled.connect(_on_shake_toggled)
+	_settings_back_btn.pressed.connect(_hide_settings)
 	_hide_menu()
 
 
@@ -133,271 +180,9 @@ func _hide_menu() -> void:
 	_panel.visible = false
 
 
-# ============================================================
-# Build UI
-# ============================================================
-
-func _build_ui() -> void:
-	# Semi-transparent dark overlay
-	_overlay = ColorRect.new()
-	_overlay.color = Color(0, 0, 0, 0.7)
-	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_overlay.mouse_filter = Control.MOUSE_FILTER_STOP # Block clicks to game
-	add_child(_overlay)
-
-	# Centered panel
-	var wrapper = CenterContainer.new()
-	wrapper.set_anchors_preset(Control.PRESET_FULL_RECT)
-	wrapper.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(wrapper)
-
-	_panel = PanelContainer.new()
-	_panel.custom_minimum_size = Vector2(460, 0)
-	_panel.pivot_offset = Vector2(230, 200) # Roughly center for scale animation
-
-	var panel_style = StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.1, 0.07, 0.18, 0.95)
-	panel_style.set_corner_radius_all(14)
-	panel_style.set_border_width_all(2)
-	panel_style.border_color = Color(0.8, 0.6, 0.25)
-	panel_style.content_margin_left = 40
-	panel_style.content_margin_right = 40
-	panel_style.content_margin_top = 30
-	panel_style.content_margin_bottom = 30
-	_panel.add_theme_stylebox_override("panel", panel_style)
-	wrapper.add_child(_panel)
-
-	var root_vbox = VBoxContainer.new()
-	root_vbox.add_theme_constant_override("separation", 20)
-	root_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	_panel.add_child(root_vbox)
-
-	# "PAUSED" title
-	var title = Label.new()
-	title.text = "PAUSED"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 48)
-	title.add_theme_color_override("font_color", Color(0.95, 0.82, 0.4))
-	root_vbox.add_child(title)
-
-	# Separator
-	var sep = HSeparator.new()
-	sep.add_theme_color_override("separator", Color(0.4, 0.35, 0.25, 0.6))
-	root_vbox.add_child(sep)
-
-	# ---- Main buttons container ----
-	_main_buttons_container = VBoxContainer.new()
-	_main_buttons_container.add_theme_constant_override("separation", 10)
-	root_vbox.add_child(_main_buttons_container)
-
-	var resume_btn = _create_button("Resume", 20)
-	resume_btn.pressed.connect(_on_resume)
-	_main_buttons_container.add_child(resume_btn)
-
-	var settings_btn = _create_button("Settings", 18)
-	settings_btn.pressed.connect(_on_settings)
-	_main_buttons_container.add_child(settings_btn)
-
-	_save_quit_btn = _create_button("Save and Quit", 18)
-	_save_quit_btn.pressed.connect(_on_save_and_quit)
-	_main_buttons_container.add_child(_save_quit_btn)
-
-	_abandon_btn = _create_button("Abandon Run", 18)
-	_abandon_btn.pressed.connect(_on_abandon)
-	_main_buttons_container.add_child(_abandon_btn)
-
-	# A page in a browser has no desktop to quit to, and quit() there does nothing, so it has no button.
-	if not OS.has_feature("web"):
-		var quit_btn = _create_button("Quit to Desktop", 18)
-		quit_btn.pressed.connect(_on_quit)
-		_main_buttons_container.add_child(quit_btn)
-
-	# ---- Confirm abandon container (hidden by default) ----
-	_confirm_container = VBoxContainer.new()
-	_confirm_container.add_theme_constant_override("separation", 14)
-	_confirm_container.visible = false
-	root_vbox.add_child(_confirm_container)
-
-	_confirm_msg = Label.new()
-	_confirm_msg.text = "Are you sure?\nThe run and its save will be deleted."
-	_confirm_msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_confirm_msg.add_theme_font_size_override("font_size", 18)
-	_confirm_msg.add_theme_color_override("font_color", Color(0.9, 0.5, 0.4))
-	_confirm_container.add_child(_confirm_msg)
-
-	var confirm_row = HBoxContainer.new()
-	confirm_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	confirm_row.add_theme_constant_override("separation", 20)
-	_confirm_container.add_child(confirm_row)
-
-	var yes_btn = _create_button("Yes, Abandon", 16, Vector2(180, 44))
-	yes_btn.pressed.connect(_on_confirm_abandon)
-	confirm_row.add_child(yes_btn)
-
-	var no_btn = _create_button("Cancel", 16, Vector2(140, 44))
-	no_btn.pressed.connect(_on_cancel_abandon)
-	confirm_row.add_child(no_btn)
-
-	# ---- Save and Quit's failed save (hidden by default) ----
-	_save_failed_container = VBoxContainer.new()
-	_save_failed_container.add_theme_constant_override("separation", 14)
-	_save_failed_container.visible = false
-	root_vbox.add_child(_save_failed_container)
-
-	# What happened, then why, then what quitting means: the reason sits under the first sentence.
-	var said := SAVE_FAILED_LINE.split(". ", true, 1)
-	_save_failed_msg = _failed_line(said[0] + ".", 18, Color(0.9, 0.5, 0.4))
-	_save_failed_container.add_child(_save_failed_msg)
-	_save_failed_reason = _failed_line("", 16, Color(0.85, 0.7, 0.62))
-	_save_failed_container.add_child(_save_failed_reason)
-	_save_failed_after = _failed_line(said[1], 18, Color(0.9, 0.5, 0.4))
-	_save_failed_container.add_child(_save_failed_after)
-
-	var failed_row = HBoxContainer.new()
-	failed_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	failed_row.add_theme_constant_override("separation", 20)
-	_save_failed_container.add_child(failed_row)
-
-	var quit_anyway_btn = _create_button("Quit Anyway", 16, Vector2(180, 44))
-	quit_anyway_btn.pressed.connect(_on_quit_anyway)
-	failed_row.add_child(quit_anyway_btn)
-
-	var back_btn = _create_button("Back", 16, Vector2(140, 44))
-	back_btn.pressed.connect(_on_save_failed_back)
-	failed_row.add_child(back_btn)
-
-	# ---- Inline settings container (hidden by default) ----
-	_settings_container = VBoxContainer.new()
-	_settings_container.add_theme_constant_override("separation", 18)
-	_settings_container.visible = false
-	root_vbox.add_child(_settings_container)
-
-	# Settings title
-	var settings_title = Label.new()
-	settings_title.text = "Settings"
-	settings_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	settings_title.add_theme_font_size_override("font_size", 22)
-	settings_title.add_theme_color_override("font_color", Color(0.8, 0.75, 0.65))
-	_settings_container.add_child(settings_title)
-
-	# The four controls start from the profile; it may not be read yet at this point, and
-	# _show_settings refreshes them from it each time the panel opens.
-	# Music Volume
-	_music_slider = _add_slider_row(_settings_container, "Music Volume", ProfileManager.music_volume)
-	_music_slider.value_changed.connect(_on_music_volume_changed)
-
-	# SFX Volume
-	_sfx_slider = _add_slider_row(_settings_container, "SFX Volume", ProfileManager.sfx_volume)
-	_sfx_slider.value_changed.connect(_on_sfx_volume_changed)
-
-	# Mute: all sound at once, the sliders above keeping their values
-	_mute_check = _add_toggle_row(_settings_container, mute_label(), ProfileManager.muted)
-	_mute_check.toggled.connect(_on_mute_toggled)
-	ProfileManager.muted_changed.connect(_on_muted_changed)
-
-	# Fullscreen
-	_fullscreen_check = _add_toggle_row(_settings_container, "Fullscreen", ProfileManager.fullscreen)
-	_fullscreen_check.toggled.connect(_on_fullscreen_toggled)
-
-	# Screen Shake
-	_shake_check = _add_toggle_row(_settings_container, "Screen Shake", ProfileManager.screen_shake)
-	_shake_check.toggled.connect(_on_shake_toggled)
-
-	# Back button to return to main pause buttons
-	var settings_back_btn = _create_button("Back", 16, Vector2(160, 44))
-	settings_back_btn.pressed.connect(_hide_settings)
-	_settings_container.add_child(settings_back_btn)
-
-
 ## The mute toggle's label in both settings screens, naming its key.
 static func mute_label() -> String:
 	return "Mute All Sound (%s)" % OS.get_keycode_string(MUTE_KEY)
-
-
-# ============================================================
-# Button factory (matches title screen style)
-# ============================================================
-
-func _create_button(text: String, font_size: int = 18, min_size: Vector2 = Vector2(320, 54)) -> Button:
-	var btn = Button.new()
-	btn.text = text
-	btn.custom_minimum_size = min_size
-	btn.add_theme_font_size_override("font_size", font_size)
-	btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-
-	var btn_style = StyleBoxFlat.new()
-	btn_style.set_corner_radius_all(10)
-	btn_style.set_border_width_all(2)
-	btn_style.bg_color = Color(0.18, 0.13, 0.26)
-	btn_style.border_color = Color(0.8, 0.6, 0.25)
-	btn_style.content_margin_left = 16
-	btn_style.content_margin_right = 16
-	btn_style.content_margin_top = 8
-	btn_style.content_margin_bottom = 8
-	btn.add_theme_stylebox_override("normal", btn_style)
-
-	var hover_style = btn_style.duplicate()
-	hover_style.bg_color = Color(0.26, 0.2, 0.36)
-	hover_style.border_color = Color(1.0, 0.78, 0.3)
-	btn.add_theme_stylebox_override("hover", hover_style)
-
-	var pressed_style = btn_style.duplicate()
-	pressed_style.bg_color = Color(0.12, 0.09, 0.18)
-	btn.add_theme_stylebox_override("pressed", pressed_style)
-	btn.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
-
-	btn.add_theme_color_override("font_color", Color(0.9, 0.8, 0.5))
-	btn.add_theme_color_override("font_hover_color", Color(1.0, 0.9, 0.6))
-
-	return btn
-
-
-# ============================================================
-# Settings sub-panel helpers (replicated from settings_scene.gd)
-# ============================================================
-
-func _add_slider_row(parent: VBoxContainer, label_text: String, initial_value: float) -> HSlider:
-	var row = VBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
-	parent.add_child(row)
-
-	var lbl = Label.new()
-	lbl.text = label_text
-	lbl.add_theme_font_size_override("font_size", 16)
-	lbl.add_theme_color_override("font_color", Color(0.8, 0.75, 0.65))
-	row.add_child(lbl)
-
-	var slider = HSlider.new()
-	slider.min_value = 0
-	slider.max_value = 100
-	slider.step = 1
-	slider.value = initial_value
-	slider.custom_minimum_size = Vector2(360, 24)
-	slider.add_theme_color_override("grabber_color", Color(0.95, 0.82, 0.4))
-	slider.add_theme_color_override("grabber_highlight_color", Color(1.0, 0.9, 0.55))
-	row.add_child(slider)
-	return slider
-
-
-func _add_toggle_row(parent: VBoxContainer, label_text: String, initial_value: bool) -> CheckButton:
-	var row = HBoxContainer.new()
-	row.add_theme_constant_override("separation", 16)
-	parent.add_child(row)
-
-	var lbl = Label.new()
-	lbl.text = label_text
-	lbl.add_theme_font_size_override("font_size", 16)
-	lbl.add_theme_color_override("font_color", Color(0.8, 0.75, 0.65))
-	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(lbl)
-
-	var toggle = CheckButton.new()
-	toggle.button_pressed = initial_value
-	toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	row.add_child(toggle)
-
-	return toggle
 
 
 # ============================================================
@@ -430,17 +215,6 @@ func _on_save_and_quit() -> void:
 		_save_failed_container.visible = true
 		return
 	_leave_to_title()
-
-
-func _failed_line(text: String, font_size: int, colour: Color) -> Label:
-	var line := Label.new()
-	line.text = text
-	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	line.custom_minimum_size.x = 340
-	line.add_theme_font_size_override("font_size", font_size)
-	line.add_theme_color_override("font_color", colour)
-	return line
 
 
 func _on_quit_anyway() -> void:
