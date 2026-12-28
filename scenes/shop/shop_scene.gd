@@ -6,13 +6,6 @@ extends Control
 ## page is CombatStage's at the shop's own ground line, so every colour on it is StageSkin's. A ware
 ## keeps its place on the shelf when another is bought, and a bought one leaves its gap.
 
-const CARD_REMOVE_COST := 50
-const CARD_COUNT := 3
-const RELIC_COUNT := 2
-const CONSUMABLE_COUNT := 2
-## Stacking cap for shop discounts from titles + future relics.
-const SHOP_DISCOUNT_CAP := 50
-
 # Shopkeeper greetings, rotated randomly. One line each: the keeper's column wraps them.
 const SHOPKEEPER_GREETINGS = [
 	"Ah, a traveller! Come, browse my wares... Everything has a price, but nothing costs more than leaving empty-handed.",
@@ -99,66 +92,26 @@ func _process(delta: float) -> void:
 		KEEPER_CROP.size.x, KEEPER_CROP.size.y)
 
 
+## Takes the stock ShopStock rolls (the cards, artifacts and provisions, and each one's price) and
+## keeps it where the stall and the checks read it.
 func _generate_shop() -> void:
-	var discount := _get_shop_discount_percent()
-	# Realm-config economy knob: a "greedy court" realm marks prices up, a "common folk"
-	# realm down. Applied to the base before the title discount so both compose.
-	var price_mult: float = RunManager.realm_config.shop_price_mult
-
-	shop_cards = CardPool.get_reward_choices(RngManager.loot_rng, CARD_COUNT)
-	for card in shop_cards:
-		var base := 50
-		match card.rarity:
-			CardData.CardRarity.COMMON:
-				base = 40 + RngManager.loot_rng.randi_range(-5, 5)
-			CardData.CardRarity.UNCOMMON:
-				base = 60 + RngManager.loot_rng.randi_range(-5, 10)
-			CardData.CardRarity.RARE:
-				base = 90 + RngManager.loot_rng.randi_range(-5, 15)
-		card_prices[card] = _apply_discount(int(round(base * price_mult)), discount)
-
-	var owned = RunManager.get_owned_relic_names()
-	shop_relics = RelicPool.get_reward_choices(RngManager.loot_rng, RELIC_COUNT, owned)
-	for relic in shop_relics:
-		var base := 110
-		match relic.rarity:
-			RelicData.RelicRarity.COMMON:
-				base = 75 + RngManager.loot_rng.randi_range(-10, 10)
-			RelicData.RelicRarity.UNCOMMON:
-				base = 110 + RngManager.loot_rng.randi_range(-10, 15)
-			RelicData.RelicRarity.RARE:
-				base = 150 + RngManager.loot_rng.randi_range(-10, 20)
-		relic_prices[relic] = _apply_discount(int(round(base * price_mult)), discount)
-
-	# Provisions are rolled LAST, so adding them leaves the cards and relics a seed already
-	# produced exactly as they were. Items the player already carries are not offered again.
-	var held_ids: Array[StringName] = []
-	for held in RunManager.consumables:
-		held_ids.append(held.id)
-	shop_consumables = ConsumablePool.get_shop_stock(
-		RngManager.loot_rng, RunManager.current_realm_id, CONSUMABLE_COUNT, held_ids)
-	for item in shop_consumables:
-		consumable_prices[item] = _apply_discount(int(round(item.price * price_mult)), discount)
+	var stock := ShopStock.roll()
+	shop_cards = stock.cards
+	card_prices.merge(stock.card_prices, true)
+	shop_relics = stock.relics
+	relic_prices.merge(stock.relic_prices, true)
+	shop_consumables = stock.consumables
+	consumable_prices.merge(stock.consumable_prices, true)
 
 
-## Aggregates discount from all sources (titles, future relics) and applies the
-## stacking cap. Returns an integer percentage in [0, SHOP_DISCOUNT_CAP].
+## The share of every price the worn titles take off, held to the cap.
 func _get_shop_discount_percent() -> int:
-	var total := RunManager.get_title_passive_total(TitleData.EffectType.SHOP_DISCOUNT_PERCENT)
-	return clampi(total, 0, SHOP_DISCOUNT_CAP)
-
-
-## Applies a percentage discount to a base price. Floors result to a minimum of 1 gold
-## so generosity never produces free items.
-func _apply_discount(base: int, percent: int) -> int:
-	if percent <= 0:
-		return base
-	return maxi(1, base - int(round(base * percent / 100.0)))
+	return ShopStock.discount_percent()
 
 
 ## The effective cost of removing a card, after discount.
 func _effective_remove_cost() -> int:
-	return _apply_discount(CARD_REMOVE_COST, _get_shop_discount_percent())
+	return ShopStock.removal_cost()
 
 
 # ============================================================

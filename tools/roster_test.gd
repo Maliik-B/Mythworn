@@ -130,6 +130,7 @@ func _ready() -> void:
 	await _test_catalogue_special_ids()
 	_test_event_resolver()
 	_test_room_rules()
+	_test_shop_stock()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -8519,6 +8520,64 @@ func _test_relic_names() -> void:
 		flourish != null and margin != null and flourish.effect == RelicData.RelicEffect.GAIN_DEXTERITY
 		and flourish.value == 3 and flourish.description.find("Poise") != -1
 		and margin.value == 1 and margin.description.find("Poise") != -1)
+
+
+## What a shop stocks and charges, with no screen loaded. The discount is held to its cap and a price
+## never reaches zero; removing a card costs 50 and the title's share off; and a stock rolled by the
+## rules is the stock the shop screen rolls on the same loot seed, ware for ware and price for price,
+## leaving the loot stream where the screen leaves it and touching no other.
+func _test_shop_stock() -> void:
+	print("-- Shop stock --")
+	_check("a discount total is held to 0 through 50",
+		ShopStock.capped_discount(80) == 50 and ShopStock.capped_discount(50) == 50
+		and ShopStock.capped_discount(30) == 30 and ShopStock.capped_discount(-5) == 0)
+	_check("a discount takes its share off, never below one gold, and a price with none is itself",
+		ShopStock.apply_discount(40, 30) == 28 and ShopStock.apply_discount(1, 50) == 1
+		and ShopStock.apply_discount(100, 0) == 100 and ShopStock.apply_discount(100, -5) == 100)
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 70707)
+	var plain_cost := ShopStock.removal_cost()
+	RunManager.award_title(&"king_of_camelot")
+	_check("removing a card costs 50, and 35 with the Camelot title's 30 percent off",
+		plain_cost == 50 and ShopStock.discount_percent() == 30 and ShopStock.removal_cost() == 35)
+
+	var script: GDScript = load("res://scenes/shop/shop_scene.gd")
+	var same := true
+	var same_stream := true
+	var pledge := VNPool.build_camelot_entry().choices[0].config
+	for worn in [false, true]:
+		RunManager.start_run(CharacterPool.build_emo_hybrid(), 70707)
+		RunManager.apply_realm_config(pledge)
+		if worn:
+			RunManager.award_title(&"king_of_camelot")
+		RngManager.loot_rng.seed = 4040
+		var stock := ShopStock.roll()
+		var rules_state: int = RngManager.loot_rng.state
+		var others: Array = [RngManager.deck_rng.state, RngManager.enemy_rng.state,
+			RngManager.event_rng.state, RngManager.map_rng.state]
+		var shop: Control = script.new()
+		RngManager.loot_rng.seed = 4040
+		shop._generate_shop()
+		same_stream = same_stream and RngManager.loot_rng.state == rules_state \
+			and others == [RngManager.deck_rng.state, RngManager.enemy_rng.state,
+				RngManager.event_rng.state, RngManager.map_rng.state]
+		same = same and stock.cards.size() == 3 and stock.relics.size() == 2 \
+			and stock.consumables.size() == 2 and shop.shop_cards.size() == 3 \
+			and shop.shop_relics.size() == 2 and shop.shop_consumables.size() == 2
+		for i in stock.cards.size():
+			same = same and stock.cards[i].card_name == shop.shop_cards[i].card_name \
+				and stock.card_prices[stock.cards[i]] == shop.card_prices[shop.shop_cards[i]]
+		for i in stock.relics.size():
+			same = same and stock.relics[i].relic_name == shop.shop_relics[i].relic_name \
+				and stock.relic_prices[stock.relics[i]] == shop.relic_prices[shop.shop_relics[i]]
+		for i in stock.consumables.size():
+			same = same and stock.consumables[i].id == shop.shop_consumables[i].id \
+				and stock.consumable_prices[stock.consumables[i]] == shop.consumable_prices[shop.shop_consumables[i]]
+		same = same and ShopStock.removal_cost() == shop._effective_remove_cost()
+		shop.free()
+	_check("the stock and prices the rules roll are the shop screen's on the same loot seed, under the court pledge with and without the title",
+		same)
+	_check("rolling a shop's stock leaves the loot stream where the screen leaves it and moves no other",
+		same_stream)
 
 
 ## Packet 2c: the shop as a stall. The upper shelf lays out three cards or four (the balance block
