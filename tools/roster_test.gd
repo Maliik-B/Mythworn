@@ -136,6 +136,7 @@ func _ready() -> void:
 	await _test_combat_notes()
 	await _test_coverage()
 	_test_scene_scripts_compile()
+	_test_screen_proof()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
@@ -2939,6 +2940,60 @@ func _test_scene_scripts_compile() -> void:
 		var scr = load(path)
 		var compiled: bool = scr != null and scr is GDScript and scr.reload() == OK
 		_check("compiles: %s" % path, compiled)
+
+
+## The picture proof (tools/screen_proof.gd) draws every screen: each scene file under scenes/ has a
+## picture of its own in its list, and its diff finds one
+## changed pixel between two small pictures and none between equal ones. No window opens here.
+func _test_screen_proof() -> void:
+	var proof: GDScript = load("res://tools/screen_proof.gd")
+	_check("the picture proof compiles", proof != null)
+	if proof == null:
+		return
+	var shots: Array = proof.get_script_constant_map()["SHOTS"]
+	var drawn := {}
+	var ids := {}
+	for shot in shots:
+		ids[shot["id"]] = true
+		if shot.get("kind", "screen") == "screen":
+			drawn[shot["scene"]] = true
+	_check("every entry of the picture proof has an id of its own", ids.size() == shots.size())
+	var missing: Array[String] = []
+	var scenes: Array[String] = []
+	_scene_files("res://scenes", scenes)
+	for path in scenes:
+		if not drawn.has(path):
+			missing.append(path)
+	_check("the picture proof has a picture of every scene under scenes/ (missing: %s)" % str(missing),
+		not scenes.is_empty() and missing.is_empty())
+	_check("the picture proof draws the pause menu and the title popup",
+		ids.has("pause_menu_main") and ids.has("pause_menu_settings") and ids.has("pause_menu_save_failed") and ids.has("title_earned_popup"))
+
+	var a := Image.create(8, 6, false, Image.FORMAT_RGBA8)
+	a.fill(Color8(51, 102, 153))
+	var b := a.duplicate() as Image
+	var same: Dictionary = proof.diff_images(a, b)
+	_check("the proof's diff finds nothing between two equal pictures",
+		same["pixels"] == 0 and same["max"] == 0 and not same["size"])
+	b.set_pixel(3, 2, Color8(51, 102, 157))
+	var one: Dictionary = proof.diff_images(a, b)
+	_check("the proof's diff finds one changed pixel, and how far its channel moved",
+		one["pixels"] == 1 and one["max"] == 4)
+	b.set_pixel(0, 0, Color8(255, 102, 153))
+	var two: Dictionary = proof.diff_images(a, b)
+	_check("the proof's diff counts each changed pixel once, and reports the largest change",
+		two["pixels"] == 2 and two["max"] > 100)
+	var small := Image.create(4, 4, false, Image.FORMAT_RGBA8)
+	_check("the proof's diff calls two pictures of different sizes different",
+		proof.diff_images(a, small)["size"])
+
+
+func _scene_files(dir: String, found: Array[String]) -> void:
+	for f in DirAccess.get_files_at(dir):
+		if f.ends_with(".tscn"):
+			found.append(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		_scene_files(dir.path_join(d), found)
 
 
 
