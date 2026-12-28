@@ -3,13 +3,15 @@ extends Control
 
 var _particles: Array[ColorRect] = []
 var _time := 0.0
-var _fade_overlay: ColorRect
 var _leaving := false
+
+@onready var _background: ColorRect = %Background
+@onready var _fade_overlay: ColorRect = %FadeOverlay
 
 
 func _ready() -> void:
 	NodeFace.prime_for_map()
-	_build_ui()
+	_spawn_particles()
 	_run_sequence()
 
 
@@ -31,50 +33,8 @@ func _process(delta: float) -> void:
 	_update_particles(delta)
 
 
-func _build_ui() -> void:
-	# Dark background
-	var bg = ColorRect.new()
-	bg.color = Color(0.04, 0.04, 0.1)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-
-	# Floating particles (behind text)
-	_spawn_particles()
-
-	# Center content
-	var wrapper = CenterContainer.new()
-	wrapper.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(wrapper)
-
-	var vbox = VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 8)
-	wrapper.add_child(vbox)
-
-	# Title
-	var title = Label.new()
-	title.text = "MYTHWORN"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 72)
-	title.add_theme_color_override("font_color", Color(0.95, 0.82, 0.4))
-	vbox.add_child(title)
-
-	# Subtitle
-	var subtitle = Label.new()
-	subtitle.text = "Oddseed Games"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 18)
-	subtitle.add_theme_color_override("font_color", Color(0.45, 0.4, 0.55))
-	vbox.add_child(subtitle)
-
-	# Full-screen black overlay for fade effect (starts fully opaque)
-	_fade_overlay = ColorRect.new()
-	_fade_overlay.color = Color.BLACK
-	_fade_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_fade_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_fade_overlay)
-
-
+## The motes roll from the engine's generator, so they are made here; the rest of the screen is in
+## the scene file. They sit just above the background, behind the text and the fade.
 func _spawn_particles() -> void:
 	for i in 12:
 		var p = ColorRect.new()
@@ -87,6 +47,7 @@ func _spawn_particles() -> void:
 		p.set_meta("vel_y", randf_range(-15, -4))
 		p.set_meta("phase", randf_range(0, TAU))
 		add_child(p)
+		move_child(p, _background.get_index() + 1 + i)
 		_particles.append(p)
 
 

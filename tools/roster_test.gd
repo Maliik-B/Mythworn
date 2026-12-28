@@ -139,6 +139,7 @@ func _ready() -> void:
 	await _test_coverage()
 	_test_scene_scripts_compile()
 	_test_screen_proof()
+	await _test_layout_in_scene_files()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
 	print("== %s ==\n" % ("ALL PASS" if _fails == 0 else "%d FAILURE(S)" % _fails))
@@ -2982,6 +2983,50 @@ func _test_screen_proof() -> void:
 	var small := Image.create(4, 4, false, Image.FORMAT_RGBA8)
 	_check("the proof's diff calls two pictures of different sizes different",
 		proof.diff_images(a, small)["size"])
+
+
+## Screens whose layout is in their scene file. Each entry names the nodes the file must hold, as a
+## path from the root, and what the script adds when the scene enters the tree: how many nodes, and
+## between which two named nodes they sit. A later screen joins this list when its layout moves.
+const LAYOUT_IN_SCENE := [
+	{"scene": "res://scenes/splash/splash_scene.tscn", "added": 12, "after": "Background", "before": "Center",
+		"named": ["Background", "Center", "Center/Content", "Center/Content/Title", "Center/Content/Subtitle",
+		"FadeOverlay"]},
+]
+
+
+## For each screen on LAYOUT_IN_SCENE: the scene file, instantiated and not yet in the tree, already
+## holds its named nodes; entering the tree adds only what the list says stays code, between the two
+## nodes it names, and replaces no named node.
+func _test_layout_in_scene_files() -> void:
+	for entry in LAYOUT_IN_SCENE:
+		var path: String = entry["scene"]
+		var scene: Control = load(path).instantiate()
+		var held := {}
+		var absent: Array[String] = []
+		for node_path in entry["named"]:
+			var node := scene.get_node_or_null(node_path)
+			if node == null:
+				absent.append(node_path)
+			else:
+				held[node_path] = node
+		_check("%s holds its named nodes before it enters the tree (missing: %s)" % [path, str(absent)],
+			absent.is_empty())
+		var count_before := scene.get_child_count()
+		get_tree().root.add_child(scene)
+		var replaced: Array[String] = []
+		for node_path in held:
+			if scene.get_node_or_null(node_path) != held[node_path]:
+				replaced.append(node_path)
+		var placed := true
+		if entry["added"] > 0:
+			var first: int = held[entry["after"]].get_index() + 1
+			placed = scene.get_child(first + entry["added"]) == held[entry["before"]]
+		_check("%s adds %d node(s) on entering the tree, where it says, and replaces none (replaced: %s)"
+			% [path, entry["added"], str(replaced)],
+			scene.get_child_count() - count_before == entry["added"] and replaced.is_empty() and placed)
+		get_tree().root.remove_child(scene)
+		scene.free()
 
 
 func _scene_files(dir: String, found: Array[String]) -> void:
