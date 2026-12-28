@@ -22,7 +22,8 @@ extends Node
 ## screen that applies it: a rest's heal, an event page's card offer, the liaison a returning run meets,
 ## a Mystery by its roll, each armed payoff, the Sword, a route with no events and one with no table,
 ## the later acts' bosses, hallway, elite and boss rewards with and without The Gracious and with the
-## relic pool run dry, each shop under each pledge with a discount title worn, and a far map's fights.
+## relic pool run dry, each shop under each pledge with a discount title worn, a far map's fights, and
+## the five gates an event's choice can be shut behind, each blocked and open.
 ## It prints after part two and before the closing line, so a run's earlier lines are the same with or
 ## without it. --rules-only runs it alone.
 
@@ -562,12 +563,14 @@ func _rules() -> void:
 		await _shop_states()
 	if _wants("far"):
 		await _far_map_state()
+	if _wants("gates"):
+		await _gate_states()
 	_glance_events = false
 	await _clear_scene()
 
 
 ## Part three runs whole unless --states=a,b names some of it (rest, offers, liaison, mystery, payoff,
-## stone, empty, acts, rewards, shops, far), which is for working on one state at a time.
+## stone, empty, acts, rewards, shops, far, gates), which is for working on one state at a time.
 func _wants(state: String) -> bool:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--states="):
@@ -952,6 +955,88 @@ func _far_map_state() -> void:
 			at = here.next_nodes[0]
 		print("S %s" % _streams())
 	MapGenerator.crossing_enabled = false
+
+
+## The five gates a choice can be shut behind, as the event screen shows each: the button's words, its
+## lock and the cursor over it. Each gate is met blocked and open (on the edge where it has one: a cost
+## of 30 gold, the favor's threshold either way), then a choice behind several gates, which shows the
+## first of them in the order the page checks and the next once that one is met. The page is the real
+## screen's own, handed a built event and asked to lay its choices out again.
+func _gate_states() -> void:
+	print("# an event page's gates: gold, the people's favor, the court's, an item in the pack and a relic, each blocked and open")
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), RULES_SEED)
+	_hold(true)
+	var scene: Control = load(EVENT).instantiate()
+	get_tree().root.add_child(scene)
+	await _frames(2)
+	var ev := EventData.new()
+	ev.event_name = "The Gates"
+	ev.description = "Each way on is shut behind something."
+	var toll := EventData.EventChoice.new()
+	toll.text = "Pay the toll."
+	toll.gold_change = -30
+	var folk := EventData.EventChoice.new()
+	folk.text = "Speak for the village."
+	folk.requires_favor = &"folk"
+	var court := EventData.EventChoice.new()
+	court.text = "Speak for the crown."
+	court.requires_favor = &"court"
+	var salve := EventData.EventChoice.new()
+	salve.text = "Offer the salve."
+	salve.requires_consumable = &"traveller_salve"
+	var ink := EventData.EventChoice.new()
+	ink.text = "Show the ink."
+	ink.requires_relic = &"Crimson Ink"
+	var many := EventData.EventChoice.new()
+	many.text = "Pay, speak for the village, offer the salve and show the ink."
+	many.gold_change = -30
+	many.requires_favor = &"folk"
+	many.requires_consumable = &"traveller_salve"
+	many.requires_relic = &"Crimson Ink"
+	var crown_many := EventData.EventChoice.new()
+	crown_many.text = "Speak for the crown, offer the salve and show the ink."
+	crown_many.requires_favor = &"court"
+	crown_many.requires_consumable = &"traveller_salve"
+	crown_many.requires_relic = &"Crimson Ink"
+	ev.choices.assign([toll, folk, court, salve, ink, many, crown_many])
+	scene.event = ev
+	# [what the state says, gold, standing, the salve held, the ink held]
+	var states := [
+		["nothing held", 0, 0, false, false],
+		["gold 29", 29, 0, false, false],
+		["gold 30", 30, 0, false, false],
+		["the people's standing 19", 0, 19, false, false],
+		["the people's standing 20", 0, 20, false, false],
+		["the court's standing -19", 0, -19, false, false],
+		["the court's standing -20", 0, -20, false, false],
+		["the salve held", 0, 0, true, false],
+		["the ink held", 0, 0, false, true],
+		["gold 30 and the people's standing 20", 30, 20, false, false],
+		["gold 30, the people's standing 20 and the salve", 30, 20, true, false],
+		["gold 30, the people's standing 20, the salve and the ink", 30, 20, true, true],
+		["gold 30, the salve and the ink", 30, 0, true, true],
+		["the court's standing -20 and the salve", 0, -20, true, false],
+		["the court's standing -20, the salve and the ink", 0, -20, true, true],
+	]
+	for state in states:
+		RunManager.gold = state[1]
+		RunManager.realm_standing[RunManager.current_realm_id] = state[2]
+		RunManager.consumables.clear()
+		if state[3]:
+			RunManager.consumables.append(ConsumablePool.get_consumable(&"traveller_salve"))
+		RunManager.relics.clear()
+		if state[4]:
+			RunManager.relics.append(RelicPool.get_relic_by_name("Crimson Ink"))
+		for button in scene.choice_container.get_children():
+			scene.choice_container.remove_child(button)
+			button.free()
+		scene._show_choices()
+		print("GATES with %s" % state[0])
+		for button in scene.choice_container.get_children():
+			print("  GATE button %s%s, cursor %s" % [button.text.c_escape(), " (locked)" if button.disabled else "",
+				"arrow" if button.mouse_default_cursor_shape == Control.CURSOR_ARROW else "hand"])
+	await _dispose(scene)
+	_hold(false)
 
 
 # --- THE RUN, AS PLAIN VALUES ---
