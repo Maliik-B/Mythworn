@@ -127,6 +127,7 @@ func _ready() -> void:
 	await _test_crossing_stage()
 	await _test_event_page()
 	await _test_master_of_game_peek()
+	await _test_catalogue_special_ids()
 	await _test_shop_stall()
 	await _test_mystery_steps_once()
 	_test_events_seen_draws()
@@ -7375,6 +7376,35 @@ func _test_master_of_game_peek() -> void:
 	poor.queue_free()
 	await get_tree().process_frame
 	RunManager.gold = 100
+
+
+## The seed catalogue meets every special event through the list the linter gathers from the event
+## screen's own text. Each id on that list must open the real screen on an event the screen builds for
+## it, and the list must hold no id twice, so the catalogue never meets an event twice or misses one.
+func _test_catalogue_special_ids() -> void:
+	print("-- Seed catalogue: the special event ids --")
+	var ids: Array = load("res://tools/content_linter.gd").special_event_ids()
+	var unique := {}
+	for id in ids:
+		unique[id] = true
+	_check("the gathered list of special event ids is whole: no id twice, and the first and last are there",
+		ids.size() > 10 and unique.size() == ids.size() and ids.has("sword_in_stone") and ids.has("ygg_mound_given"))
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 515152)
+	var opened := true
+	for id in ids:
+		RunManager.pending_special_event = StringName(id)
+		var drawn_before: int = RngManager.event_rng.state
+		var scene: Control = load("res://scenes/event/event_scene.tscn").instantiate()
+		get_tree().root.add_child(scene)
+		await get_tree().process_frame
+		# An id the screen does not build falls back to a draw from the pool, which moves the event stream.
+		opened = opened and scene.event.event_name != "" and scene.event.choices.size() > 0 \
+			and RunManager.pending_special_event == &"" and RngManager.event_rng.state == drawn_before
+		scene.queue_free()
+		await get_tree().process_frame
+	_check("each special event id on the list opens the real event screen on a built event, never a draw from the pool",
+		opened)
+	RunManager.pending_special_event = &""
 
 
 ## R9: an event's page keeps its story. The opening stays when a choice is taken, the choice stays as a

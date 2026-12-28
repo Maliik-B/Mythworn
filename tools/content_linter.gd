@@ -522,6 +522,12 @@ static func event_fight_keys() -> Array:
 	return _match_arms(FileAccess.get_file_as_string(EVENT_SCENE), "func _start_event_combat(")
 
 
+## The special event ids the event scene's _build_special_event builds, gathered from the scene's own
+## text, so an id added there reaches the seed catalogue with no second list.
+static func special_event_ids() -> Array:
+	return _match_arms(FileAccess.get_file_as_string(EVENT_SCENE), "func _build_special_event(")
+
+
 ## Generates act-1 Camelot maps and records where the seated nodes landed. The crossing is switched
 ## off in the game; the survey turns it on, so the seat is still held to its rule for when it is on.
 func _map_survey() -> Dictionary:
