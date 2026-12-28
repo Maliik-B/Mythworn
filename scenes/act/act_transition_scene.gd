@@ -4,6 +4,12 @@ extends Control
 ## The layout is in the scene file, one body for an act done and one for the run won, and the one
 ## that does not apply is hidden; the motes and the summary rows are made here.
 
+## The summary's panel is never wider than the text above it, PANEL_WIDTH; inside its 30 a side, a line's
+## label takes LABEL_WIDTH and a 12 gap, and its value what is left.
+const PANEL_WIDTH := 900
+const LABEL_WIDTH := 88
+const VALUE_WIDTH := PANEL_WIDTH - 60 - LABEL_WIDTH - 12
+
 var is_final_act: bool
 var _particles: Array[ColorRect] = []
 var _time := 0.0
@@ -13,10 +19,14 @@ var _time := 0.0
 @onready var _act_title: Label = %ActTitle
 @onready var _act_text: Label = %ActText
 @onready var _act_rows: VBoxContainer = %ActRows
+@onready var _act_left: VBoxContainer = %ActLeft
+@onready var _act_right: VBoxContainer = %ActRight
 @onready var _next_act_button: Button = %NextActButton
 @onready var _victory_body: VBoxContainer = $Margin/VictoryBody
 @onready var _victory_title: Label = %VictoryTitle
 @onready var _victory_rows: VBoxContainer = %VictoryRows
+@onready var _victory_left: VBoxContainer = %VictoryLeft
+@onready var _victory_right: VBoxContainer = %VictoryRight
 @onready var _new_run_button: Button = %NewRunButton
 
 
@@ -116,7 +126,7 @@ func _waystation_text() -> String:
 func _build_act_complete() -> void:
 	_act_title.text = "Act %d Complete" % RunManager.current_act
 	_act_text.text = _waystation_text()
-	_build_stats_summary(_act_rows)
+	_build_stats_summary(_act_rows, _act_left, _act_right)
 	_next_act_button.text = "Enter Act %d" % (RunManager.current_act + 1)
 	_next_act_button.pressed.connect(_on_next_act)
 
@@ -130,32 +140,32 @@ func _build_victory() -> void:
 	t.tween_property(_victory_title, "modulate:a", 1.0, 0.8)
 	t.tween_property(_victory_title, "scale", Vector2.ONE, 0.6).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
 
-	_build_stats_summary(_victory_rows)
+	_build_stats_summary(_victory_rows, _victory_left, _victory_right)
 	_new_run_button.pressed.connect(_on_new_run)
 
 
-## The summary rows, one per figure of the run, in the body's row holder.
-func _build_stats_summary(stats_vbox: VBoxContainer) -> void:
-	_add_stat_line(stats_vbox, "HP", "%d / %d" % [RunManager.current_hp, RunManager.max_hp],
+## The summary: the short figures in the body's two columns, then the relics, which can run long, across
+## the panel's full width.
+func _build_stats_summary(rows: VBoxContainer, left: VBoxContainer, right: VBoxContainer) -> void:
+	_add_stat_line(left, "HP", "%d / %d" % [RunManager.current_hp, RunManager.max_hp],
 		Color(0.9, 0.3, 0.3))
-	_add_stat_line(stats_vbox, "Gold", str(RunManager.gold),
+	_add_stat_line(left, "Gold", str(RunManager.gold),
 		Color(0.95, 0.85, 0.3))
-	_add_stat_line(stats_vbox, "Deck", "%d cards" % RunManager.current_deck.size(),
+	_add_stat_line(left, "Deck", "%d cards" % RunManager.current_deck.size(),
 		Color(0.7, 0.7, 0.7))
-
-	if RunManager.relics.size() > 0:
-		_add_stat_line(stats_vbox, "Relics",
-			", ".join(RunManager.get_owned_relic_names()),
-			Color(0.7, 0.6, 0.8))
 
 	if RunManager.passion:
 		var tier = RunManager.get_passion_tier()
-		_add_stat_line(stats_vbox, "Passion",
+		_add_stat_line(right, "Passion",
 			"%d (%s)" % [RunManager.passion.current_value, PassionState.tier_name(tier)],
 			Color(0.9, 0.5, 0.2))
-
-	_add_stat_line(stats_vbox, "Time", RunManager.get_run_time_string(),
+	_add_stat_line(right, "Time", RunManager.get_run_time_string(),
 		Color(0.55, 0.55, 0.55))
+
+	if RunManager.relics.size() > 0:
+		_add_stat_line(rows, "Relics",
+			", ".join(RunManager.get_owned_relic_names()),
+			Color(0.7, 0.6, 0.8))
 
 
 func _add_stat_line(parent: VBoxContainer, label: String, value: String,
@@ -168,7 +178,8 @@ func _add_stat_line(parent: VBoxContainer, label: String, value: String,
 	lbl.text = label + ":"
 	lbl.add_theme_font_size_override("font_size", 20)
 	lbl.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	lbl.custom_minimum_size.x = 80
+	lbl.custom_minimum_size.x = LABEL_WIDTH
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_BEGIN  # level with a wrapped value's first line
 	hbox.add_child(lbl)
 
 	var val = Label.new()
@@ -176,6 +187,10 @@ func _add_stat_line(parent: VBoxContainer, label: String, value: String,
 	val.add_theme_font_size_override("font_size", 20)
 	val.add_theme_color_override("font_color", color)
 	hbox.add_child(val)
+	# A list too long for the panel wraps, each line starting under the first.
+	if val.get_minimum_size().x > VALUE_WIDTH:
+		val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		val.custom_minimum_size.x = VALUE_WIDTH
 
 
 ## The motes roll from the engine's generator, so they are made here. They sit just above the

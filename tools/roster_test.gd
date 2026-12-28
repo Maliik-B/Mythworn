@@ -152,6 +152,7 @@ func _ready() -> void:
 	await _test_layout_in_scene_files()
 	_test_act_transition_bodies()
 	_test_end_screen_pieces()
+	_test_end_screen_long_lists()
 	_test_act_one_titles()
 	_test_crown_is_offered()
 	_test_card_reward_fills_its_file()
@@ -3020,19 +3021,21 @@ const LAYOUT_IN_SCENE := [
 		"Center/Content/Panel/Rows/ShakeRow/ShakeCheck", "Center/Content/Panel/Rows/IntroRow/IntroCheck",
 		"Center/Content/BackButton"]},
 	{"scene": "res://scenes/game_over/game_over_scene.tscn", "added": 22, "after": "Vignette", "before": "Center",
-		"rows": {"holder": "Center/Content/Panel/Rows", "least": 7},
+		"rows": [{"holder": "Center/Content/Panel/Rows", "least": 7}],
 		"named": ["Background", "Vignette", "Center", "Center/Content", "Center/Content/Title",
 		"Center/Content/Flavor", "Center/Content/FlavorGap", "Center/Content/Panel", "Center/Content/Panel/Rows",
 		"Center/Content/ButtonGap", "Center/Content/TryButton"]},
 	{"scene": "res://scenes/act/act_transition_scene.tscn", "added": 28, "after": "Vignette", "before": "Margin", "act": 2,
-		"rows": {"holder": "Margin/ActBody/ActPanel/ActRows", "least": 4},
+		"rows": [{"holder": "Margin/ActBody/ActPanel/ActRows/ActColumns/ActLeft", "least": 3},
+		{"holder": "Margin/ActBody/ActPanel/ActRows/ActColumns/ActRight", "least": 1}],
 		"named": ["Background", "Vignette", "Margin", "Margin/ActBody", "Margin/ActBody/ActTitle",
 		"Margin/ActBody/ActText", "Margin/ActBody/ActPanel", "Margin/ActBody/ActPanel/ActRows",
 		"Margin/ActBody/NextActButton", "Margin/VictoryBody", "Margin/VictoryBody/VictoryTitle",
 		"Margin/VictoryBody/VictoryText", "Margin/VictoryBody/VictoryPanel",
 		"Margin/VictoryBody/VictoryPanel/VictoryRows", "Margin/VictoryBody/NewRunButton"]},
 	{"scene": "res://scenes/demo/demo_end_scene.tscn", "added": 28, "after": "Vignette", "before": "Margin",
-		"rows": {"holder": "Margin/Content/Summary/Rows", "least": 8},
+		"rows": [{"holder": "Margin/Content/Summary/Rows/Columns/LeftColumn", "least": 3},
+		{"holder": "Margin/Content/Summary/Rows/Columns/RightColumn", "least": 4}],
 		"named": ["Background", "Vignette", "Margin", "Margin/Content", "Margin/Content/Title", "Margin/Content/Body",
 		"Margin/Content/Summary", "Margin/Content/Summary/Rows", "Margin/Content/FollowHeader",
 		"Margin/Content/FollowRow", "Margin/Content/FollowRow/SiteButton", "Margin/Content/FollowRow/DiscordButton",
@@ -3080,8 +3083,9 @@ func _test_layout_in_scene_files() -> void:
 		if entry.has("act"):
 			RunManager.current_act = entry["act"]
 		var count_before := scene.get_child_count()
-		var rows_holder: Node = scene.get_node(entry["rows"]["holder"]) if entry.has("rows") else null
-		var rows_before: int = rows_holder.get_child_count() if rows_holder != null else 0
+		var rows_before: Array[int] = []
+		for held_rows in entry.get("rows", []):
+			rows_before.append(scene.get_node(held_rows["holder"]).get_child_count())
 		get_tree().root.add_child(scene)
 		var replaced: Array[String] = []
 		for node_path in held:
@@ -3094,13 +3098,15 @@ func _test_layout_in_scene_files() -> void:
 		_check("%s adds %d node(s) on entering the tree, where it says, and replaces none (replaced: %s)"
 			% [path, entry["added"], str(replaced)],
 			scene.get_child_count() - count_before == entry["added"] and replaced.is_empty() and placed)
-		if rows_holder != null:
-			var rows_made := rows_holder.get_child_count() - rows_before
+		for i in rows_before.size():
+			var held_rows: Dictionary = entry["rows"][i]
+			var rows_holder: Node = scene.get_node(held_rows["holder"])
+			var rows_made: int = rows_holder.get_child_count() - rows_before[i]
 			var all_rows := true
 			for row in rows_holder.get_children():
 				all_rows = all_rows and row is HBoxContainer and row.get_child_count() == 2
-			_check("%s holds nothing in %s and the script adds its rows there (%d)" % [path, entry["rows"]["holder"], rows_made],
-				rows_before == 0 and rows_made >= entry["rows"]["least"] and all_rows)
+			_check("%s holds nothing in %s and the script adds its rows there (%d)" % [path, held_rows["holder"], rows_made],
+				rows_before[i] == 0 and rows_made >= held_rows["least"] and all_rows)
 		get_tree().root.remove_child(scene)
 		scene.free()
 		RunManager.current_act = saved_act
@@ -3145,15 +3151,18 @@ func _test_act_transition_bodies() -> void:
 	get_tree().root.add_child(done)
 	_check("an act done shows its own body, its title and its button, and not the victory",
 		done._act_body.visible and not done._victory_body.visible and done._act_title.text == "Act 2 Complete"
-		and done._next_act_button.text == "Enter Act 3" and done._act_rows.get_child_count() >= 4
-		and done._victory_rows.get_child_count() == 0)
+		and done._next_act_button.text == "Enter Act 3" and done._act_left.get_child_count() + done._act_right.get_child_count() >= 4
+		and done._victory_left.get_child_count() + done._victory_right.get_child_count() == 0
+		and done._victory_rows.get_child_count() == 1)
 	done.free()
 	RunManager.current_act = RunManager.MAX_ACTS
 	var won: Control = load(path).instantiate()
 	get_tree().root.add_child(won)
 	_check("the last act shows the victory body, its title clear as it begins to fade in, and not the act's",
 		won._victory_body.visible and not won._act_body.visible and won._victory_title.modulate.a == 0.0
-		and won._victory_rows.get_child_count() >= 4 and won._act_rows.get_child_count() == 0)
+		and won._victory_left.get_child_count() + won._victory_right.get_child_count() >= 4
+		and won._act_left.get_child_count() + won._act_right.get_child_count() == 0
+		and won._act_rows.get_child_count() == 1)
 	won.free()
 	_hold_scene_change()
 	RunManager.current_act = 1
@@ -3212,6 +3221,56 @@ func _test_end_screen_pieces() -> void:
 	button.free()
 	scene.free()
 	RunManager.earned_title_ids.assign(saved_titles)
+
+
+## A run can end carrying more relics and titles than fit on one line. The summary's panel stays within
+## the width of the text above it, whatever is carried: the long lists wrap, with every name in them and
+## the label level with the first line. Its file holds the two columns of short figures and nothing else;
+## the script puts how the run ended above them, at the demo's end, and the lists beneath.
+func _test_end_screen_long_lists() -> void:
+	print("-- The end screens' long lists --")
+	var saved_act := RunManager.current_act
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 20261228)
+	for relic_name in ["The Oath-Ring", "Barrow-Warden's Mail", "Annotated Bestiary", "Writ of Precedence",
+			"The Long Ledger", "Steadfast Binding", "Scattered Pages", "Gilded Bookmark", "Prologue Scroll",
+			"Sanguine Tome", "Wellspring of Resolve"]:
+		RunManager.add_relic(RelicPool.get_relic_by_name(relic_name))
+	RunManager.earned_title_ids.assign([&"king_of_camelot", &"camelots_champion", &"peoples_champion",
+		&"swords_bearer"])
+	var titles: Array[String] = []
+	for id in RunManager.earned_title_ids:
+		titles.append(TitlePool.get_title(id).original_name)
+	var relic_list := ", ".join(RunManager.get_owned_relic_names())
+	for case in [["res://scenes/demo/demo_end_scene.tscn", 1, "Margin/Content/Summary",
+				["Outcome:", "Columns", "Relics:", "Titles:"], [relic_list, ", ".join(titles)]],
+			["res://scenes/act/act_transition_scene.tscn", 2, "Margin/ActBody/ActPanel",
+				["ActColumns", "Relics:"], [relic_list]],
+			["res://scenes/act/act_transition_scene.tscn", RunManager.MAX_ACTS, "Margin/VictoryBody/VictoryPanel",
+				["VictoryColumns", "Relics:"], [relic_list]]]:
+		RunManager.current_act = case[1]
+		var scene: Control = load(case[0]).instantiate()
+		var panel: Control = scene.get_node(case[2])
+		var in_file := panel.get_child(0).get_child_count()
+		get_tree().root.add_child(scene)
+		var wrapped: Array = []
+		var order: Array = []
+		var level := true
+		for row in panel.get_child(0).get_children():
+			var label: Label = row.get_child(0) as Label
+			order.append(label.text if label != null else String(row.name))
+			var value: Label = row.get_child(1) as Label
+			if value != null and value.autowrap_mode != TextServer.AUTOWRAP_OFF:
+				wrapped.append(value.text)
+				level = level and label.size_flags_vertical == Control.SIZE_SHRINK_BEGIN
+		_check("%s keeps its panel within %d with %d relics carried (%d), every name in a wrapped list" % [
+			case[2], scene.PANEL_WIDTH, RunManager.relics.size(), panel.get_combined_minimum_size().x],
+			panel.get_combined_minimum_size().x <= scene.PANEL_WIDTH and level and wrapped == case[4])
+		_check("%s holds its columns in the file and the script puts the wide rows around them (%s)" % [case[2], str(order)],
+			in_file == 1 and order == case[3])
+		scene.free()
+	RunManager.relics.clear()
+	RunManager.earned_title_ids.clear()
+	RunManager.current_act = saved_act
 
 
 ## The title Act 1's end earns, read off the two screens that hand it over. The crown taken makes the

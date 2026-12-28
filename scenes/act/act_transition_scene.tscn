@@ -94,6 +94,22 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 
+[node name="ActColumns" type="HBoxContainer" parent="Margin/ActBody/ActPanel/ActRows"]
+layout_mode = 2
+theme_override_constants/separation = 40
+
+[node name="ActLeft" type="VBoxContainer" parent="Margin/ActBody/ActPanel/ActRows/ActColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="ActRight" type="VBoxContainer" parent="Margin/ActBody/ActPanel/ActRows/ActColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
 [node name="NextActButton" type="Button" parent="Margin/ActBody"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(260, 60)
@@ -133,6 +149,22 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_i0oi4")
 [node name="VictoryRows" type="VBoxContainer" parent="Margin/VictoryBody/VictoryPanel"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="VictoryColumns" type="HBoxContainer" parent="Margin/VictoryBody/VictoryPanel/VictoryRows"]
+layout_mode = 2
+theme_override_constants/separation = 40
+
+[node name="VictoryLeft" type="VBoxContainer" parent="Margin/VictoryBody/VictoryPanel/VictoryRows/VictoryColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 8
+
+[node name="VictoryRight" type="VBoxContainer" parent="Margin/VictoryBody/VictoryPanel/VictoryRows/VictoryColumns"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 theme_override_constants/separation = 8
 
 [node name="NewRunButton" type="Button" parent="Margin/VictoryBody"]

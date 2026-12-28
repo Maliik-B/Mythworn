@@ -18,6 +18,12 @@ const WISHLIST_URL := ""
 const SITE_URL := "https://mythworn.com"
 const DISCORD_URL := "https://discord.gg/cyk9Q74pYn"
 
+## The summary's panel is never wider than the text above it, PANEL_WIDTH; inside its 30 a side, a line's
+## label takes LABEL_WIDTH and a 12 gap, and its value what is left.
+const PANEL_WIDTH := 900
+const LABEL_WIDTH := 100
+const VALUE_WIDTH := PANEL_WIDTH - 60 - LABEL_WIDTH - 12
+
 var _particles: Array[ColorRect] = []
 var _time := 0.0
 
@@ -25,6 +31,8 @@ var _time := 0.0
 @onready var _title: Label = %Title
 @onready var _body: Label = %Body
 @onready var _rows: VBoxContainer = %Rows
+@onready var _left_column: VBoxContainer = %LeftColumn
+@onready var _right_column: VBoxContainer = %RightColumn
 @onready var _follow_header: Label = %FollowHeader
 @onready var _follow_row: HBoxContainer = $Margin/Content/FollowRow
 @onready var _site_button: Button = %SiteButton
@@ -128,24 +136,28 @@ func _outcome_headline() -> String:
 	return "Champion of Camelot"
 
 
-## The summary rows, one per figure of the run, in the panel's row holder.
+## The summary: how the run ended across the top, the short figures in the file's two columns, then the
+## relics and the titles, which can run long, across the panel's full width.
 func _build_summary(s: VBoxContainer) -> void:
-	_add_stat_line(s, "Outcome", _outcome_headline(), Color(0.95, 0.85, 0.3))
-	_add_stat_line(s, "HP", "%d / %d" % [RunManager.current_hp, RunManager.max_hp], Color(0.9, 0.3, 0.3))
-	_add_stat_line(s, "Gold", str(RunManager.gold), Color(0.95, 0.85, 0.3))
-	_add_stat_line(s, "Deck", "%d cards" % RunManager.current_deck.size(), Color(0.7, 0.7, 0.7))
-	_add_stat_line(s, "Enemies", str(RunManager.run_stats.get("enemies_killed", 0)), Color(0.8, 0.5, 0.5))
-	_add_stat_line(s, "Cards", str(RunManager.run_stats.get("cards_played", 0)), Color(0.6, 0.7, 0.8))
-	_add_stat_line(s, "Damage", str(RunManager.run_stats.get("damage_dealt", 0)), Color(0.85, 0.55, 0.3))
+	var outcome := _add_stat_line(s, "Outcome", _outcome_headline(), Color(0.95, 0.85, 0.3))
+	s.move_child(outcome, 0)
+
+	_add_stat_line(_left_column, "HP", "%d / %d" % [RunManager.current_hp, RunManager.max_hp], Color(0.9, 0.3, 0.3))
+	_add_stat_line(_left_column, "Gold", str(RunManager.gold), Color(0.95, 0.85, 0.3))
+	_add_stat_line(_left_column, "Deck", "%d cards" % RunManager.current_deck.size(), Color(0.7, 0.7, 0.7))
+	if RunManager.passion:
+		var tier = RunManager.get_passion_tier()
+		_add_stat_line(_left_column, "Passion",
+			"%d (%s)" % [RunManager.passion.current_value, PassionState.tier_name(tier)],
+			Color(0.9, 0.5, 0.2))
+
+	_add_stat_line(_right_column, "Enemies", str(RunManager.run_stats.get("enemies_killed", 0)), Color(0.8, 0.5, 0.5))
+	_add_stat_line(_right_column, "Cards", str(RunManager.run_stats.get("cards_played", 0)), Color(0.6, 0.7, 0.8))
+	_add_stat_line(_right_column, "Damage", str(RunManager.run_stats.get("damage_dealt", 0)), Color(0.85, 0.55, 0.3))
+	_add_stat_line(_right_column, "Time", RunManager.get_run_time_string(), Color(0.55, 0.55, 0.55))
 
 	if RunManager.relics.size() > 0:
 		_add_stat_line(s, "Relics", ", ".join(RunManager.get_owned_relic_names()), Color(0.7, 0.6, 0.8))
-
-	if RunManager.passion:
-		var tier = RunManager.get_passion_tier()
-		_add_stat_line(s, "Passion",
-			"%d (%s)" % [RunManager.passion.current_value, PassionState.tier_name(tier)],
-			Color(0.9, 0.5, 0.2))
 
 	var title_names: Array[String] = []
 	for id in RunManager.earned_title_ids:
@@ -155,10 +167,8 @@ func _build_summary(s: VBoxContainer) -> void:
 	if not title_names.is_empty():
 		_add_stat_line(s, "Titles", ", ".join(title_names), Color(0.8, 0.7, 0.45))
 
-	_add_stat_line(s, "Time", RunManager.get_run_time_string(), Color(0.55, 0.55, 0.55))
 
-
-func _add_stat_line(parent: VBoxContainer, label: String, value: String, color: Color) -> void:
+func _add_stat_line(parent: VBoxContainer, label: String, value: String, color: Color) -> HBoxContainer:
 	var hbox = HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 12)
 	parent.add_child(hbox)
@@ -167,7 +177,8 @@ func _add_stat_line(parent: VBoxContainer, label: String, value: String, color: 
 	lbl.text = label + ":"
 	lbl.add_theme_font_size_override("font_size", 20)
 	lbl.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	lbl.custom_minimum_size.x = 90
+	lbl.custom_minimum_size.x = LABEL_WIDTH
+	lbl.size_flags_vertical = Control.SIZE_SHRINK_BEGIN  # level with a wrapped value's first line
 	hbox.add_child(lbl)
 
 	var val = Label.new()
@@ -175,6 +186,11 @@ func _add_stat_line(parent: VBoxContainer, label: String, value: String, color: 
 	val.add_theme_font_size_override("font_size", 20)
 	val.add_theme_color_override("font_color", color)
 	hbox.add_child(val)
+	# A list too long for the panel wraps, each line starting under the first.
+	if val.get_minimum_size().x > VALUE_WIDTH:
+		val.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		val.custom_minimum_size.x = VALUE_WIDTH
+	return hbox
 
 
 ## Shown once there is a Steam page: the heading, the button and the note take the place of the
