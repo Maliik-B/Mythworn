@@ -78,9 +78,7 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_colors/font_color = Color(0.78, 0.76, 0.68, 1)
 theme_override_font_sizes/font_size = 18
-text = "You make your report: the work in the realm is done. This is how it ends for a keeper, every time. Your place was only ever a loan, and a double steps into your outline to keep the story warm once your part is played.
-
-F.A.B.L.E. holds the boundary here at the Waystation. They do not hold the time. Whatever passes while you wait, they cannot account for it. When the way opens, you step back into a realm that has gone on without you."
+text = "You make your report: the work in the realm is done. This is how it ends for a keeper, every time. Your place was only ever a loan, and a double steps into your outline to keep the story warm once your part is played.\n\nF.A.B.L.E. holds the boundary here at the Waystation. They do not hold the time. Whatever passes while you wait, they cannot account for it. When the way opens, you step back into a realm that has gone on without you."
 horizontal_alignment = 1
 autowrap_mode = 2
 

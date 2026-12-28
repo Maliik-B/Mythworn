@@ -342,11 +342,7 @@ layout_mode = 2
 size_flags_horizontal = 4
 theme_override_colors/font_color = Color(0.78, 0.76, 0.68, 1)
 theme_override_font_sizes/font_size = 18
-text = "The realm is quiet behind you. Caedmon is down, whatever moved him has drawn back out of reach for now, and for the first time in a long while Camelot gets to be only itself.
-
-Your part in this telling is played out, and the tale does not go on past here. Not yet. F.A.B.L.E. holds the rest of it the way they hold everything, close and out of reach, until there is more to tell.
-
-You came the whole first stretch of the road. Thank you for that. When the way opens again, I hope you'll want to see where it goes."
+text = "The realm is quiet behind you. Caedmon is down, whatever moved him has drawn back out of reach for now, and for the first time in a long while Camelot gets to be only itself.\n\nYour part in this telling is played out, and the tale does not go on past here. Not yet. F.A.B.L.E. holds the rest of it the way they hold everything, close and out of reach, until there is more to tell.\n\nYou came the whole first stretch of the road. Thank you for that. When the way opens again, I hope you'll want to see where it goes."
 horizontal_alignment = 1
 autowrap_mode = 2
 
