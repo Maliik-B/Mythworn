@@ -50,6 +50,25 @@ static func for_visit() -> Dictionary:
 	return {"event": event, "special": special}
 
 
+## What stands between a player and a choice, as the run stands: the first thing the choice asks for
+## that the run lacks, in the order the page checks. &"gold" when it costs more than the purse holds,
+## &"folk" or &"court" for a favor the run has not won, &"consumable" for an item not in the pack,
+## &"relic" for a relic not carried, and &"" when the choice can be taken. The screen shuts the choice
+## and says what it lacks; a harness leaves it alone.
+static func missing_for(choice: EventData.EventChoice) -> StringName:
+	if choice.gold_change < 0 and RunManager.gold < -choice.gold_change:
+		return &"gold"
+	if choice.requires_favor == &"folk" and not RunManager.has_folk_favor():
+		return &"folk"
+	if choice.requires_favor == &"court" and not RunManager.has_court_favor():
+		return &"court"
+	if choice.requires_consumable != &"" and not RunManager.has_consumable(choice.requires_consumable):
+		return &"consumable"
+	if choice.requires_relic != &"" and not RunManager.has_relic(String(choice.requires_relic)):
+		return &"relic"
+	return &""
+
+
 ## The enemies a scripted event fight starts, as the combat is handed them. Empty for a key the
 ## fights do not know. The sword's guardian is the Beast at the Stone (a champion who went to face
 ## Caedmon and came back hollowed); the poisoned band opens the fight with the chalice's Poison, its

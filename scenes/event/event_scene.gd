@@ -258,33 +258,26 @@ func _show_choices() -> void:
 	for i in event.choices.size():
 		var choice = event.choices[i]
 		var btn = _make_choice_button(choice, i)
-		# Disable choices the player can't afford
-		if choice.gold_change < 0 and RunManager.gold < -choice.gold_change:
+		# What a choice needs that the run lacks is the rules' to say (EventResolver.missing_for); the
+		# choice stays in its place, shut, and the button says what it lacks. A cost the purse cannot
+		# meet, a favor the opposed or neutral player can see but not take, an item the pack does not
+		# hold (the raider lair's chalice) and a relic (the relic is the key and the site is the lock).
+		var missing := EventResolver.missing_for(choice)
+		if missing != &"":
 			btn.disabled = true
-			btn.text += " (Not enough gold)"
 			btn.mouse_default_cursor_shape = Control.CURSOR_ARROW
-		# Favor gate: a faction-aligned option the opposed/neutral player can see but not take.
-		# Same option styling as any other, just disabled with the requirement appended.
-		elif choice.requires_favor == &"folk" and not RunManager.has_folk_favor():
-			btn.disabled = true
-			btn.text += " (Need: Favor of the People)"
-			btn.mouse_default_cursor_shape = Control.CURSOR_ARROW
-		elif choice.requires_favor == &"court" and not RunManager.has_court_favor():
-			btn.disabled = true
-			btn.text += " (Need: Favor of the Court)"
-			btn.mouse_default_cursor_shape = Control.CURSOR_ARROW
-		# Pack gate: an option that wants an item the player is not carrying (the raider lair's
-		# chalice) shows what it would have taken, the way a favor gate shows its faction.
-		elif choice.requires_consumable != &"" and not RunManager.has_consumable(choice.requires_consumable):
-			var needed := ConsumablePool.get_consumable(choice.requires_consumable)
-			btn.disabled = true
-			btn.text += " (Need: %s)" % (needed.display_name if needed else "an item")
-			btn.mouse_default_cursor_shape = Control.CURSOR_ARROW
-		# Relic gate: the relic is the key and the site is the lock, shown the same way.
-		elif choice.requires_relic != &"" and not RunManager.has_relic(String(choice.requires_relic)):
-			btn.disabled = true
-			btn.text += " (Need: %s)" % choice.requires_relic
-			btn.mouse_default_cursor_shape = Control.CURSOR_ARROW
+			match missing:
+				&"gold":
+					btn.text += " (Not enough gold)"
+				&"folk":
+					btn.text += " (Need: Favor of the People)"
+				&"court":
+					btn.text += " (Need: Favor of the Court)"
+				&"consumable":
+					var needed := ConsumablePool.get_consumable(choice.requires_consumable)
+					btn.text += " (Need: %s)" % (needed.display_name if needed else "an item")
+				&"relic":
+					btn.text += " (Need: %s)" % choice.requires_relic
 		choice_container.add_child(btn)
 
 

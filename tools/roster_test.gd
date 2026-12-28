@@ -65,6 +65,7 @@ func _ready() -> void:
 	_test_hand_limit_notes()
 	_test_rest_heal()
 	_test_event_gold_counts()
+	_test_event_missing_for()
 	_test_energy_refill()
 	_test_master_of_game()
 	_test_act_one_seats_swept()
@@ -10292,6 +10293,95 @@ func _test_event_gold_counts() -> void:
 	RunManager.gold = kept_gold
 	RunManager.run_active = kept_active
 	RunManager.run_stats = kept_stats
+
+
+## What shuts a choice, asked of the rules with no screen: each of the five gates answers its own name
+## when the run lacks it and nothing once the run has it, and a choice behind several answers for the
+## first in the order gold, the people, the court, the pack, the relic.
+func _test_event_missing_for() -> void:
+	var kept_gold: int = RunManager.gold
+	var kept_standing: Dictionary = RunManager.realm_standing.duplicate()
+	var kept_pack: Array[ConsumableData] = RunManager.consumables.duplicate()
+	var kept_relics: Array[RelicData] = RunManager.relics.duplicate()
+	var realm: StringName = RunManager.current_realm_id
+	RunManager.consumables.clear()
+	RunManager.relics.clear()
+	RunManager.realm_standing.clear()
+	var free := EventData.EventChoice.new()
+	var toll := EventData.EventChoice.new()
+	toll.gold_change = -30
+	var folk := EventData.EventChoice.new()
+	folk.requires_favor = &"folk"
+	var court := EventData.EventChoice.new()
+	court.requires_favor = &"court"
+	var salve := EventData.EventChoice.new()
+	salve.requires_consumable = &"traveller_salve"
+	var ink := EventData.EventChoice.new()
+	ink.requires_relic = &"Crimson Ink"
+	var all := EventData.EventChoice.new()
+	all.gold_change = -30
+	all.requires_favor = &"folk"
+	all.requires_consumable = &"traveller_salve"
+	all.requires_relic = &"Crimson Ink"
+	RunManager.gold = 29
+	_check("a choice with no gate is never missing anything",
+		EventResolver.missing_for(free) == &"")
+	_check("a cost the purse cannot meet is missing gold, and 30 of 30 is enough",
+		EventResolver.missing_for(toll) == &"gold" and _gold_then(toll, 30) == &"")
+	_check("a favor the run has not won is missing it, the people's and the court's each by its own name",
+		EventResolver.missing_for(folk) == &"folk" and EventResolver.missing_for(court) == &"court")
+	RunManager.realm_standing[realm] = RunManager.FAVOR_THRESHOLD
+	var folk_open: bool = EventResolver.missing_for(folk) == &"" and EventResolver.missing_for(court) == &"court"
+	RunManager.realm_standing[realm] = -RunManager.FAVOR_THRESHOLD
+	var court_open: bool = EventResolver.missing_for(court) == &"" and EventResolver.missing_for(folk) == &"folk"
+	RunManager.realm_standing[realm] = RunManager.FAVOR_THRESHOLD - 1
+	var short_of_it: bool = EventResolver.missing_for(folk) == &"folk"
+	_check("the people's favor opens the people's choice at the threshold and the court's the court's at the negative of it",
+		folk_open and court_open and short_of_it)
+	RunManager.realm_standing.clear()
+	_check("an item not in the pack is missing the consumable, and open once it is held",
+		EventResolver.missing_for(salve) == &"consumable"
+		and _held_then(salve, ConsumablePool.get_consumable(&"traveller_salve")) == &"")
+	_check("a relic not carried is missing the relic, and open once it is carried",
+		EventResolver.missing_for(ink) == &"relic"
+		and _carried_then(ink, RelicPool.get_relic_by_name("Crimson Ink")) == &"")
+	RunManager.consumables.clear()
+	RunManager.relics.clear()
+	RunManager.gold = 0
+	var chain: Array[StringName] = [EventResolver.missing_for(all)]
+	RunManager.gold = 30
+	chain.append(EventResolver.missing_for(all))
+	RunManager.realm_standing[realm] = RunManager.FAVOR_THRESHOLD
+	chain.append(EventResolver.missing_for(all))
+	RunManager.consumables.append(ConsumablePool.get_consumable(&"traveller_salve"))
+	chain.append(EventResolver.missing_for(all))
+	RunManager.relics.append(RelicPool.get_relic_by_name("Crimson Ink"))
+	chain.append(EventResolver.missing_for(all))
+	_check("a choice behind four gates names the first shut one in the page's order, then the next as each is met",
+		chain == [&"gold", &"folk", &"consumable", &"relic", &""])
+	RunManager.gold = kept_gold
+	RunManager.realm_standing = kept_standing
+	RunManager.consumables.assign(kept_pack)
+	RunManager.relics.assign(kept_relics)
+
+
+func _gold_then(choice: EventData.EventChoice, gold: int) -> StringName:
+	RunManager.gold = gold
+	return EventResolver.missing_for(choice)
+
+
+func _held_then(choice: EventData.EventChoice, item: ConsumableData) -> StringName:
+	RunManager.consumables.append(item)
+	var answer := EventResolver.missing_for(choice)
+	RunManager.consumables.clear()
+	return answer
+
+
+func _carried_then(choice: EventData.EventChoice, relic: RelicData) -> StringName:
+	RunManager.relics.append(relic)
+	var answer := EventResolver.missing_for(choice)
+	RunManager.relics.clear()
+	return answer
 
 
 ## The label reads energy over the turn's own refill: Conviction at a pole is a standing gain that
