@@ -160,7 +160,11 @@ static func apply_effects(choice: EventData.EventChoice) -> void:
 		if choice.max_hp_change > 0:
 			RunManager.current_hp += choice.max_hp_change
 
-	if choice.gold_change != 0:
+	# A gain goes through add_gold so the run's count of gold earned holds it; a loss only
+	# lowers the purse, floored at nothing, and is not counted.
+	if choice.gold_change > 0:
+		RunManager.add_gold(choice.gold_change)
+	elif choice.gold_change < 0:
 		RunManager.gold = max(0, RunManager.gold + choice.gold_change)
 
 	if choice.passion_change != 0:

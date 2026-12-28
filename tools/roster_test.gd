@@ -64,6 +64,7 @@ func _ready() -> void:
 	_test_hand_limit()
 	_test_hand_limit_notes()
 	_test_rest_heal()
+	_test_event_gold_counts()
 	_test_energy_refill()
 	_test_master_of_game()
 	_test_act_one_seats_swept()
@@ -10263,6 +10264,34 @@ func _test_rest_heal() -> void:
 		scene.free()
 	RunManager.current_hp = kept_hp
 	RunManager.max_hp = kept_max
+
+
+## Gold a choice pays counts toward the run's gold earned, as a fight's does; gold it costs lowers the
+## purse (never under nothing) and counts for nothing.
+func _test_event_gold_counts() -> void:
+	var kept_gold: int = RunManager.gold
+	var kept_active: bool = RunManager.run_active
+	var kept_stats: Dictionary = RunManager.run_stats.duplicate()
+	RunManager.run_active = true
+	RunManager.run_stats["gold_earned"] = 0
+	RunManager.gold = 100
+	var pays := EventData.EventChoice.new()
+	pays.gold_change = 30
+	EventResolver.apply_effects(pays)
+	_check("a choice that pays 30 raises the purse and the gold earned by 30",
+		RunManager.gold == 130 and RunManager.run_stats.get("gold_earned", -1) == 30)
+	var costs := EventData.EventChoice.new()
+	costs.gold_change = -30
+	EventResolver.apply_effects(costs)
+	_check("a choice that costs 30 lowers the purse and leaves the gold earned",
+		RunManager.gold == 100 and RunManager.run_stats.get("gold_earned", -1) == 30)
+	RunManager.gold = 10
+	EventResolver.apply_effects(costs)
+	_check("a cost larger than the purse leaves nothing and the gold earned as it was",
+		RunManager.gold == 0 and RunManager.run_stats.get("gold_earned", -1) == 30)
+	RunManager.gold = kept_gold
+	RunManager.run_active = kept_active
+	RunManager.run_stats = kept_stats
 
 
 ## The label reads energy over the turn's own refill: Conviction at a pole is a standing gain that
