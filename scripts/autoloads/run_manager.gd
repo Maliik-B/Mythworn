@@ -1380,12 +1380,32 @@ func change_realm_standing(realm_id: StringName, delta: int) -> void:
 
 ## Internal: hand over The People's Champion the first time standing crosses its bar. Called
 ## from both standing writers, so there is no path that moves standing without checking.
-## award_title dedupes, so this is safe to call on every change, and the terminal awards at the
-## crown and demo-end scenes stay where they are as harmless no-ops.
+## award_title dedupes, so this is safe to call on every change, and the two places below that
+## give it again, at the crown and at an act's end without one, find it already held.
 func _check_peoples_champion(realm_id: StringName) -> void:
 	if not is_peoples_champion(realm_id):
 		return
 	award_title(&"peoples_champion")
+
+
+## The title the answer to Camelot's crown earns. Taking it makes the King of Camelot. Refusing it
+## having held the people's line makes you THEIR champion specifically; otherwise it's the generic
+## advisor path (Camelot's Champion). In Phase 2 the generic path becomes a sub-decision
+## (Wander / Advise / Leave).
+func award_crown_title(took_crown: bool) -> void:
+	if took_crown:
+		award_title(&"king_of_camelot")
+	elif is_peoples_champion():
+		award_title(&"peoples_champion")
+	else:
+		award_title(&"camelots_champion")
+
+
+## The title Camelot's first act earns when it ends with no crown offered: a people's champion who
+## never pulled Excalibur is named here, since the crown's refusal answers for whoever holds it.
+func award_uncrowned_title() -> void:
+	if is_peoples_champion() and not has_excalibur() and not has_abdicated:
+		award_title(&"peoples_champion")
 
 
 ## True if the player holds the given realm's people's favor (standing at/above the

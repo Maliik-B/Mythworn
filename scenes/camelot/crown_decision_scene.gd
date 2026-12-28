@@ -151,20 +151,14 @@ func _make_choice_button(label: String, sub: String, accent: Color,
 
 func _on_take_crown() -> void:
 	AudioManager.play_sfx("button_click")
-	RunManager.award_title(&"king_of_camelot")
+	RunManager.award_crown_title(true)
 	Events.crown_decided.emit(true)
 	_proceed()
 
 
 func _on_refuse_crown() -> void:
 	AudioManager.play_sfx("button_click")
-	# Refusing the crown having held the people's line makes you THEIR champion specifically;
-	# otherwise it's the generic advisor path (Camelot's Champion).
-	# In Phase 2 the generic path becomes a sub-decision (Wander / Advise / Leave).
-	if RunManager.is_peoples_champion():
-		RunManager.award_title(&"peoples_champion")
-	else:
-		RunManager.award_title(&"camelots_champion")
+	RunManager.award_crown_title(false)
 	Events.crown_decided.emit(false)
 	_proceed()
 

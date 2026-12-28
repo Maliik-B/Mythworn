@@ -147,6 +147,7 @@ func _ready() -> void:
 	await _test_layout_in_scene_files()
 	_test_act_transition_bodies()
 	_test_end_screen_pieces()
+	_test_act_one_titles()
 	_test_layout_pack_compare()
 	_check("the suite leaves the player's own save and profile as it found them",
 		_players_files() == players_files)
@@ -3185,6 +3186,65 @@ func _test_end_screen_pieces() -> void:
 	button.free()
 	scene.free()
 	RunManager.earned_title_ids.assign(saved_titles)
+
+
+## The title Act 1's end earns, read off the two screens that hand it over. The crown taken makes the
+## King of Camelot; refused, it makes the people's champion of a player who held their line and
+## Camelot's of any other. With no crown on offer the demo's end makes the people's champion, unless the
+## player holds Excalibur (the crown screen has answered for them) or has abdicated.
+func _test_act_one_titles() -> void:
+	print("-- The titles of Act 1's end --")
+	var answers: Array = []
+	var note := func(took: bool) -> void: answers.append(took)
+	Events.crown_decided.connect(note)
+	var crown_holds := true
+	var seen: Array[String] = []
+	for case in [[false, true, &"king_of_camelot"], [true, true, &"king_of_camelot"],
+			[false, false, &"camelots_champion"], [true, false, &"peoples_champion"]]:
+		_open_act_one_end(case[0])
+		var crown: Control = load("res://scenes/camelot/crown_decision_scene.tscn").instantiate()
+		get_tree().root.add_child(crown)
+		answers.clear()
+		if case[1]:
+			crown._on_take_crown()
+		else:
+			crown._on_refuse_crown()
+		_hold_scene_change()
+		crown.free()
+		seen.append(str(RunManager.earned_title_ids))
+		crown_holds = crown_holds and RunManager.earned_title_ids.size() == 1 \
+			and RunManager.earned_title_ids[0] == case[2] and answers == [case[1]]
+	Events.crown_decided.disconnect(note)
+	_check("the crown taken makes the King of Camelot; refused, the people's champion or Camelot's (%s)" % ", ".join(seen),
+		crown_holds)
+
+	var end_holds := true
+	seen.clear()
+	for case in [[true, false, false, true], [false, false, false, false], [true, true, false, false],
+			[true, false, true, false]]:
+		_open_act_one_end(case[0])
+		if case[1]:
+			RunManager.add_relic(RelicPool.get_relic_by_name("Excalibur"))
+		RunManager.has_abdicated = case[2]
+		var end: Control = load("res://scenes/demo/demo_end_scene.tscn").instantiate()
+		get_tree().root.add_child(end)
+		end.free()
+		seen.append(str(RunManager.earned_title_ids))
+		end_holds = end_holds and RunManager.earned_title_ids.has(&"peoples_champion") == case[3] \
+			and RunManager.earned_title_ids.size() == (1 if case[3] else 0)
+	RunManager.has_abdicated = false
+	RunManager.realm_standing.clear()
+	RunManager.earned_title_ids.clear()
+	_check("the demo's end makes a people's champion of one with no Excalibur and no throne left, and of no one else (%s)" % ", ".join(seen),
+		end_holds)
+
+
+## A run at the end of Camelot's first act with no title earned. The standing is written straight in,
+## since moving it the usual way hands the people's champion over on its own.
+func _open_act_one_end(peoples_line: bool) -> void:
+	RunManager.start_run(CharacterPool.build_emo_hybrid(), 18718)
+	RunManager.earned_title_ids.clear()
+	RunManager.realm_standing[&"camelot"] = RunManager.PEOPLES_CHAMPION_THRESHOLD if peoples_line else 0
 
 
 ## A small tree the packing helper's comparison is tried on: a root, a label with a font size override

@@ -34,12 +34,10 @@ var _time := 0.0
 
 
 func _ready() -> void:
-	# A people's champion who never pulled Excalibur earns the title here (the crown scene's
-	# refuse path covers Excalibur-holders). This used to live in act_transition, but the demo
-	# gate routes here before that runs, so this scene owns the Act-1 Camelot wrap-up now.
-	if RunManager.is_peoples_champion() and not RunManager.has_excalibur() \
-			and not RunManager.has_abdicated:
-		RunManager.award_title(&"peoples_champion")
+	# A people's champion the crown was never offered to earns the title here. This used to live
+	# in act_transition, but the demo gate routes here before that runs, so this scene owns the
+	# Act-1 Camelot wrap-up now.
+	RunManager.award_uncrowned_title()
 	# The demo's end is the run's end: its save goes, so the title offers no Continue.
 	RunManager.close_run()
 	_spawn_particles()
